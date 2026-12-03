@@ -1,8 +1,14 @@
 <UserControl x:Class="TapTapCat.CatSprite"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             Width="184" Height="171" Focusable="False">
+             Width="166" Height="86" Focusable="False" ClipToBounds="True">
     <Canvas>
+        <Canvas.RenderTransform>
+            <TransformGroup>
+                <ScaleTransform ScaleX="0.9" ScaleY="0.9" />
+                <TranslateTransform Y="-36" />
+            </TransformGroup>
+        </Canvas.RenderTransform>
         <Canvas.Resources>
             <SolidColorBrush x:Key="Ink" Color="#504049" />
             <SolidColorBrush x:Key="Fur" Color="#FFF8EC" />
@@ -71,12 +77,7 @@
         <Ellipse x:Name="MeowMouth" Visibility="Collapsed" Canvas.Left="90" Canvas.Top="107"
                  Width="8" Height="10" Fill="#D98899" Stroke="{StaticResource Ink}" StrokeThickness="1.8" />
 
-        <!-- A low drum leaves room for the front-facing toe beans. -->
-        <Rectangle Canvas.Left="32" Canvas.Top="141" Width="124" Height="26" RadiusX="13" RadiusY="13"
-                   Fill="#C7B4E2" Stroke="{StaticResource Ink}" StrokeThickness="3.2" />
-        <Path Data="M 63,158 Q 94,162 125,158" Stroke="#A690C8" StrokeThickness="2" />
-
-        <Image Canvas.Left="25" Canvas.Top="103" Width="48" Height="53" Source="{StaticResource PawArt}"
+        <Image Canvas.Left="24" Canvas.Top="99" Width="48" Height="53" Source="{StaticResource PawArt}"
                RenderTransformOrigin="0.5,0.5">
             <Image.RenderTransform>
                 <TransformGroup>
@@ -85,7 +86,7 @@
                 </TransformGroup>
             </Image.RenderTransform>
         </Image>
-        <Image Canvas.Left="118" Canvas.Top="101" Width="48" Height="53" Source="{StaticResource PawArt}"
+        <Image Canvas.Left="119" Canvas.Top="96" Width="48" Height="53" Source="{StaticResource PawArt}"
                RenderTransformOrigin="0.5,0.5">
             <Image.RenderTransform>
                 <TransformGroup>

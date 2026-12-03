@@ -8,7 +8,7 @@ namespace TapTapCat;
 
 public partial class CatWindow : Window
 {
-    private const double PeekOffset = 100;
+    private const double PeekOffset = 90;
 
     internal bool IsExpanded { get; private set; } = true;
     internal event Action? RevealRequested;

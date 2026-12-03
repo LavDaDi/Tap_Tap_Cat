@@ -44,9 +44,9 @@ public partial class CatSprite : UserControl
 
         var paw = left ? LeftPaw : RightPaw;
         var hit = new DoubleAnimationUsingKeyFrames { FillBehavior = FillBehavior.Stop };
-        hit.KeyFrames.Add(new LinearDoubleKeyFrame(-8, KeyTime.FromTimeSpan(TimeSpan.Zero)));
-        hit.KeyFrames.Add(new LinearDoubleKeyFrame(6, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(48))));
-        hit.KeyFrames.Add(new EasingDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(125)),
+        hit.KeyFrames.Add(new LinearDoubleKeyFrame(-4, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        hit.KeyFrames.Add(new LinearDoubleKeyFrame(17, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(42))));
+        hit.KeyFrames.Add(new EasingDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(113)),
             new QuadraticEase { EasingMode = EasingMode.EaseOut }));
         paw.BeginAnimation(TranslateTransform.YProperty, hit);
     }
