@@ -1,14 +1,8 @@
 <UserControl x:Class="TapTapCat.CatSprite"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             Width="166" Height="86" Focusable="False" ClipToBounds="True">
+             Width="166" Height="146" Focusable="False" ClipToBounds="True">
     <Canvas>
-        <Canvas.RenderTransform>
-            <TransformGroup>
-                <ScaleTransform ScaleX="0.9" ScaleY="0.9" />
-                <TranslateTransform Y="-36" />
-            </TransformGroup>
-        </Canvas.RenderTransform>
         <Canvas.Resources>
             <SolidColorBrush x:Key="Ink" Color="#504049" />
             <SolidColorBrush x:Key="Fur" Color="#FFF8EC" />
@@ -62,70 +56,120 @@
                     </DrawingGroup>
                 </DrawingImage.Drawing>
             </DrawingImage>
+            <DrawingImage x:Key="GripArt">
+                <DrawingImage.Drawing>
+                    <DrawingGroup>
+                        <GeometryDrawing Brush="{StaticResource Fur}"
+                                         Geometry="M 33,3 C 23,1 14,3 9,7 C 3,11 2,18 6,23
+                                                   C 12,31 26,30 34,26 Q 39,23 39,15 Q 39,6 33,3 Z">
+                            <GeometryDrawing.Pen>
+                                <Pen Brush="{StaticResource Ink}" Thickness="3.2" LineJoin="Round" />
+                            </GeometryDrawing.Pen>
+                        </GeometryDrawing>
+                        <GeometryDrawing Brush="{StaticResource Pads}">
+                            <GeometryDrawing.Geometry>
+                                <GeometryGroup>
+                                    <EllipseGeometry Center="26,16" RadiusX="8" RadiusY="6.8" />
+                                    <EllipseGeometry Center="13,11" RadiusX="3" RadiusY="2.8" />
+                                    <EllipseGeometry Center="10.5,17" RadiusX="2.8" RadiusY="2.8" />
+                                    <EllipseGeometry Center="15,23" RadiusX="3" RadiusY="2.8" />
+                                </GeometryGroup>
+                            </GeometryDrawing.Geometry>
+                        </GeometryDrawing>
+                    </DrawingGroup>
+                </DrawingImage.Drawing>
+            </DrawingImage>
         </Canvas.Resources>
 
-        <!-- Curled tail and wide, low head. -->
-        <Path Data="M 134,139 C 153,137 159,123 155,114 C 152,108 155,102 161,103 C 171,103 176,118 171,130 C 167,142 157,148 145,150 Z"
-              Fill="{StaticResource Lavender}" Stroke="{StaticResource Ink}" StrokeThickness="3.2" />
-        <Path Data="M 41,87 Q 40,61 49,49 Q 55,42 72,66
-                   C 84,62 102,60 117,65 Q 131,41 138,44 Q 148,49 150,79
-                   C 162,89 166,104 160,119 C 154,136 131,148 94,148
-                   C 52,148 29,138 24,119 C 20,107 25,95 41,87 Z"
-              Fill="{StaticResource Fur}" Stroke="{StaticResource Ink}" StrokeThickness="3.4" />
-        <Path Data="M 117,67 Q 131,44 138,46 Q 146,53 148,80 Q 155,86 157,92
-                   C 149,86 143,87 137,88 C 127,90 119,80 117,67 Z"
-              Fill="{StaticResource Lavender}" />
-        <Path Data="M 47,79 Q 47,61 52,55 Q 56,52 66,68 Q 56,72 47,79 Z
-                   M 124,67 Q 133,50 137,52 Q 142,54 144,76 Q 135,70 124,67 Z"
-              Fill="{StaticResource Pads}" />
+        <Canvas>
+            <Canvas.RenderTransform>
+                <TransformGroup>
+                    <RotateTransform x:Name="BodyTilt" CenterX="94" CenterY="97" />
+                    <ScaleTransform ScaleX="0.9" ScaleY="0.9" />
+                    <TranslateTransform x:Name="BodyPosition" Y="24" />
+                </TransformGroup>
+            </Canvas.RenderTransform>
 
-        <Ellipse Canvas.Left="57" Canvas.Top="107" Width="16" Height="9" Fill="{StaticResource Blush}" />
-        <Ellipse Canvas.Left="115" Canvas.Top="107" Width="16" Height="9" Fill="{StaticResource Blush}" />
-        <Canvas x:Name="OpenEyes">
-            <Ellipse Canvas.Left="70" Canvas.Top="95" Width="9" Height="10" Fill="{StaticResource Ink}" />
-            <Ellipse Canvas.Left="109" Canvas.Top="95" Width="9" Height="10" Fill="{StaticResource Ink}" />
-            <Ellipse Canvas.Left="72" Canvas.Top="96.5" Width="2.6" Height="2.6" Fill="{StaticResource Fur}" />
-            <Ellipse Canvas.Left="111" Canvas.Top="96.5" Width="2.6" Height="2.6" Fill="{StaticResource Fur}" />
+            <!-- Curled tail and wide, low head. -->
+            <Path Data="M 134,139 C 153,137 159,123 155,114 C 152,108 155,102 161,103 C 171,103 176,118 171,130 C 167,142 157,148 145,150 Z"
+                  Fill="{StaticResource Lavender}" Stroke="{StaticResource Ink}" StrokeThickness="3.2" />
+            <Path Data="M 41,87 Q 40,61 49,49 Q 55,42 72,66
+                       C 84,62 102,60 117,65 Q 131,41 138,44 Q 148,49 150,79
+                       C 162,89 166,104 160,119 C 154,136 131,148 94,148
+                       C 52,148 29,138 24,119 C 20,107 25,95 41,87 Z"
+                  Fill="{StaticResource Fur}" Stroke="{StaticResource Ink}" StrokeThickness="3.4" />
+            <Path Data="M 117,67 Q 131,44 138,46 Q 146,53 148,80 Q 155,86 157,92
+                       C 149,86 143,87 137,88 C 127,90 119,80 117,67 Z"
+                  Fill="{StaticResource Lavender}" />
+            <Path Data="M 47,79 Q 47,61 52,55 Q 56,52 66,68 Q 56,72 47,79 Z
+                       M 124,67 Q 133,50 137,52 Q 142,54 144,76 Q 135,70 124,67 Z"
+                  Fill="{StaticResource Pads}" />
+
+            <Ellipse Canvas.Left="57" Canvas.Top="107" Width="16" Height="9" Fill="{StaticResource Blush}" />
+            <Ellipse Canvas.Left="115" Canvas.Top="107" Width="16" Height="9" Fill="{StaticResource Blush}" />
+            <Canvas x:Name="OpenEyes">
+                <Ellipse Canvas.Left="70" Canvas.Top="95" Width="9" Height="10" Fill="{StaticResource Ink}" />
+                <Ellipse Canvas.Left="109" Canvas.Top="95" Width="9" Height="10" Fill="{StaticResource Ink}" />
+                <Ellipse Canvas.Left="72" Canvas.Top="96.5" Width="2.6" Height="2.6" Fill="{StaticResource Fur}" />
+                <Ellipse Canvas.Left="111" Canvas.Top="96.5" Width="2.6" Height="2.6" Fill="{StaticResource Fur}" />
+            </Canvas>
+            <Path x:Name="ClosedEyes" Visibility="Collapsed"
+                  Data="M 70,100 Q 74.5,105 79,100 M 109,100 Q 113.5,105 118,100"
+                  Stroke="{StaticResource Ink}" StrokeThickness="2.4" />
+            <Ellipse Canvas.Left="91" Canvas.Top="102" Width="6" Height="3.5" Fill="#D98899" />
+            <Path x:Name="Smile" Data="M 84,108 Q 88,115 94,108 Q 100,115 104,108"
+                  Stroke="{StaticResource Ink}" StrokeThickness="2.5" />
+            <Ellipse x:Name="MeowMouth" Visibility="Collapsed" Canvas.Left="90" Canvas.Top="107"
+                     Width="8" Height="10" Fill="#D98899" Stroke="{StaticResource Ink}" StrokeThickness="1.8" />
+
+            <Canvas x:Name="TapPaws">
+                <Image Canvas.Left="24" Canvas.Top="99" Width="48" Height="53" Source="{StaticResource PawArt}"
+                       RenderTransformOrigin="0.5,0.62">
+                    <Image.RenderTransform>
+                        <TransformGroup>
+                            <RotateTransform Angle="-19" />
+                            <ScaleTransform x:Name="LeftPalm" />
+                        </TransformGroup>
+                    </Image.RenderTransform>
+                </Image>
+                <Image Canvas.Left="119" Canvas.Top="96" Width="48" Height="53" Source="{StaticResource PawArt}"
+                       RenderTransformOrigin="0.5,0.62">
+                    <Image.RenderTransform>
+                        <TransformGroup>
+                            <ScaleTransform ScaleX="-1" />
+                            <RotateTransform Angle="17" />
+                            <ScaleTransform x:Name="RightPalm" />
+                        </TransformGroup>
+                    </Image.RenderTransform>
+                </Image>
+                <Image Canvas.Left="26" Canvas.Top="114" Width="51" Height="28" Source="{StaticResource PawBackArt}"
+                       RenderTransformOrigin="0.5,0.62">
+                    <Image.RenderTransform>
+                        <ScaleTransform x:Name="LeftContact" ScaleY="0" />
+                    </Image.RenderTransform>
+                </Image>
+                <Image Canvas.Left="115" Canvas.Top="112" Width="51" Height="28" Source="{StaticResource PawBackArt}"
+                       RenderTransformOrigin="0.5,0.62">
+                    <Image.RenderTransform>
+                        <ScaleTransform x:Name="RightContact" ScaleX="-1" ScaleY="0" />
+                    </Image.RenderTransform>
+                </Image>
+            </Canvas>
         </Canvas>
-        <Path x:Name="ClosedEyes" Visibility="Collapsed"
-              Data="M 70,100 Q 74.5,105 79,100 M 109,100 Q 113.5,105 118,100"
-              Stroke="{StaticResource Ink}" StrokeThickness="2.4" />
-        <Ellipse Canvas.Left="91" Canvas.Top="102" Width="6" Height="3.5" Fill="#D98899" />
-        <Path x:Name="Smile" Data="M 84,108 Q 88,115 94,108 Q 100,115 104,108"
-              Stroke="{StaticResource Ink}" StrokeThickness="2.5" />
-        <Ellipse x:Name="MeowMouth" Visibility="Collapsed" Canvas.Left="90" Canvas.Top="107"
-                 Width="8" Height="10" Fill="#D98899" Stroke="{StaticResource Ink}" StrokeThickness="1.8" />
 
-        <Image Canvas.Left="24" Canvas.Top="99" Width="48" Height="53" Source="{StaticResource PawArt}"
-               RenderTransformOrigin="0.5,0.62">
-            <Image.RenderTransform>
-                <TransformGroup>
-                    <RotateTransform Angle="-19" />
-                    <ScaleTransform x:Name="LeftPalm" />
-                </TransformGroup>
-            </Image.RenderTransform>
-        </Image>
-        <Image Canvas.Left="119" Canvas.Top="96" Width="48" Height="53" Source="{StaticResource PawArt}"
-               RenderTransformOrigin="0.5,0.62">
-            <Image.RenderTransform>
-                <TransformGroup>
-                    <ScaleTransform ScaleX="-1" />
-                    <RotateTransform Angle="17" />
-                    <ScaleTransform x:Name="RightPalm" />
-                </TransformGroup>
-            </Image.RenderTransform>
-        </Image>
-        <Image Canvas.Left="26" Canvas.Top="114" Width="51" Height="28" Source="{StaticResource PawBackArt}"
-               RenderTransformOrigin="0.5,0.62">
-            <Image.RenderTransform>
-                <ScaleTransform x:Name="LeftContact" ScaleY="0" />
-            </Image.RenderTransform>
-        </Image>
-        <Image Canvas.Left="115" Canvas.Top="112" Width="51" Height="28" Source="{StaticResource PawBackArt}"
-               RenderTransformOrigin="0.5,0.62">
-            <Image.RenderTransform>
-                <ScaleTransform x:Name="RightContact" ScaleX="-1" ScaleY="0" />
-            </Image.RenderTransform>
-        </Image>
+        <Canvas x:Name="GripPaws" Opacity="0" IsHitTestVisible="False">
+            <Image Canvas.Left="142" Canvas.Top="54" Width="38" Height="27" Source="{StaticResource GripArt}"
+                   RenderTransformOrigin="0.65,0.5">
+                <Image.RenderTransform>
+                    <RotateTransform Angle="-18" />
+                </Image.RenderTransform>
+            </Image>
+            <Image Canvas.Left="138" Canvas.Top="112" Width="38" Height="27" Source="{StaticResource GripArt}"
+                   RenderTransformOrigin="0.65,0.5">
+                <Image.RenderTransform>
+                    <RotateTransform Angle="13" />
+                </Image.RenderTransform>
+            </Image>
+        </Canvas>
     </Canvas>
 </UserControl>

@@ -37,6 +37,36 @@ public partial class CatSprite : UserControl
         };
     }
 
+    internal void SetPeeking(bool peeking, bool animate)
+    {
+        if (peeking)
+            StopTapping();
+
+        TapPaws.IsHitTestVisible = !peeking;
+        GripPaws.IsHitTestVisible = peeking;
+        Move(BodyTilt, RotateTransform.AngleProperty, peeking ? -35 : 0, animate);
+        Move(BodyPosition, TranslateTransform.XProperty, peeking ? 73 : 0, animate);
+        Move(BodyPosition, TranslateTransform.YProperty, peeking ? 0 : 24, animate);
+        Move(TapPaws, OpacityProperty, peeking ? 0 : 1, animate);
+        Move(GripPaws, OpacityProperty, peeking ? 1 : 0, animate);
+    }
+
+    private static void Move(DependencyObject target, DependencyProperty property, double value, bool animate)
+    {
+        var animationTarget = (IAnimatable)target;
+        double previous = (double)target.GetValue(property);
+        animationTarget.BeginAnimation(property, null);
+        target.SetValue(property, value);
+        if (animate)
+        {
+            animationTarget.BeginAnimation(property, new DoubleAnimation(previous, value, TimeSpan.FromMilliseconds(240))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+                FillBehavior = FillBehavior.Stop
+            });
+        }
+    }
+
     internal void Tap(bool left)
     {
         if (!IsVisible)
@@ -47,7 +77,7 @@ public partial class CatSprite : UserControl
         AnimatePawPose(left ? LeftContact : RightContact, raised: 0, pressed: 1);
     }
 
-    internal void StopTapping()
+    private void StopTapping()
     {
         LeftPalm.BeginAnimation(ScaleTransform.ScaleYProperty, null);
         RightPalm.BeginAnimation(ScaleTransform.ScaleYProperty, null);

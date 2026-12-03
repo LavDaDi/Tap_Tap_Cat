@@ -2,16 +2,9 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:TapTapCat"
-        Title="Tap Tap Cat" Width="166" Height="86"
+        Title="Tap Tap Cat" SizeToContent="WidthAndHeight"
         WindowStyle="None" ResizeMode="NoResize" AllowsTransparency="True"
         Background="{x:Null}" ShowInTaskbar="False" ShowActivated="False" Topmost="True"
         MouseLeftButtonDown="RevealOnClick">
-    <Canvas ClipToBounds="True">
-        <Canvas>
-            <Canvas.RenderTransform>
-                <TranslateTransform x:Name="Slide" />
-            </Canvas.RenderTransform>
-            <local:CatSprite x:Name="Sprite" />
-        </Canvas>
-    </Canvas>
+    <local:CatSprite x:Name="Sprite" />
 </Window>
