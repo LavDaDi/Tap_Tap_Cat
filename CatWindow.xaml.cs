@@ -3,16 +3,12 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Threading;
 
 namespace TapTapCat;
 
 public partial class CatWindow : Window
 {
     private const double PeekOffset = 100;
-    private readonly DispatcherTimer blinkTimer;
-    private readonly DispatcherTimer mouthTimer;
-    private bool blinking;
 
     internal bool IsExpanded { get; private set; } = true;
     internal event Action? RevealRequested;
@@ -20,27 +16,6 @@ public partial class CatWindow : Window
     public CatWindow()
     {
         InitializeComponent();
-        blinkTimer = new DispatcherTimer();
-        blinkTimer.Tick += Blink;
-        mouthTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(550) };
-        mouthTimer.Tick += (_, _) =>
-        {
-            mouthTimer.Stop();
-            Smile.Visibility = Visibility.Visible;
-            MeowMouth.Visibility = Visibility.Collapsed;
-        };
-        IsVisibleChanged += (_, _) =>
-        {
-            if (IsVisible)
-                ScheduleBlink();
-            else
-                blinkTimer.Stop();
-        };
-        Closed += (_, _) =>
-        {
-            blinkTimer.Stop();
-            mouthTimer.Stop();
-        };
     }
 
     internal void SetExpanded(bool expanded, bool animate)
@@ -64,26 +39,9 @@ public partial class CatWindow : Window
         }
     }
 
-    internal void Tap(bool left)
-    {
-        if (!IsVisible)
-            return;
+    internal void Tap(bool left) => Sprite.Tap(left);
 
-        var paw = left ? LeftPaw : RightPaw;
-        var hit = new DoubleAnimationUsingKeyFrames { FillBehavior = FillBehavior.Stop };
-        hit.KeyFrames.Add(new LinearDoubleKeyFrame(-8, KeyTime.FromTimeSpan(TimeSpan.Zero)));
-        hit.KeyFrames.Add(new LinearDoubleKeyFrame(6, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(48))));
-        hit.KeyFrames.Add(new EasingDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(125)),
-            new QuadraticEase { EasingMode = EasingMode.EaseOut }));
-        paw.BeginAnimation(TranslateTransform.YProperty, hit);
-    }
-
-    internal void Mew()
-    {
-        Smile.Visibility = Visibility.Collapsed;
-        MeowMouth.Visibility = Visibility.Visible;
-        mouthTimer.Start();
-    }
+    internal void Mew() => Sprite.Mew();
 
     private void RevealOnClick(object sender, MouseButtonEventArgs e)
     {
@@ -92,28 +50,5 @@ public partial class CatWindow : Window
 
         RevealRequested?.Invoke();
         e.Handled = true;
-    }
-
-    private void Blink(object? sender, EventArgs e)
-    {
-        if (blinking)
-        {
-            ScheduleBlink();
-            return;
-        }
-
-        blinking = true;
-        OpenEyes.Visibility = Visibility.Collapsed;
-        ClosedEyes.Visibility = Visibility.Visible;
-        blinkTimer.Interval = TimeSpan.FromMilliseconds(135);
-    }
-
-    private void ScheduleBlink()
-    {
-        blinking = false;
-        OpenEyes.Visibility = Visibility.Visible;
-        ClosedEyes.Visibility = Visibility.Collapsed;
-        blinkTimer.Interval = TimeSpan.FromSeconds(Random.Shared.Next(3, 8));
-        blinkTimer.Start();
     }
 }
