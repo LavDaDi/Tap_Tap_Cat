@@ -25,6 +25,9 @@ public partial class CatWindow : Window
 
         IsExpanded = expanded;
         Cursor = expanded ? Cursors.Arrow : Cursors.Hand;
+        if (!expanded)
+            Sprite.StopTapping();
+
         double previous = Slide.X;
         Slide.BeginAnimation(TranslateTransform.XProperty, null);
         Slide.X = expanded ? 0 : PeekOffset;

@@ -125,6 +125,13 @@ internal sealed class DesktopPresence : IDisposable
 
     private void Tap(Native.TapInput input)
     {
+        if (input == Native.TapInput.None)
+            return;
+
+        UpdateForeground();
+        if (!cat.IsExpanded)
+            return;
+
         if ((input & Native.TapInput.Alternate) != 0)
         {
             input |= nextLeft ? Native.TapInput.Left : Native.TapInput.Right;

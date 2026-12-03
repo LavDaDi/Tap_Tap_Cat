@@ -47,6 +47,14 @@ public partial class CatSprite : UserControl
         AnimatePawPose(left ? LeftContact : RightContact, raised: 0, pressed: 1);
     }
 
+    internal void StopTapping()
+    {
+        LeftPalm.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        RightPalm.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        LeftContact.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        RightContact.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+    }
+
     private static void AnimatePawPose(ScaleTransform pose, double raised, double pressed)
     {
         var hit = new DoubleAnimationUsingKeyFrames { FillBehavior = FillBehavior.Stop };
