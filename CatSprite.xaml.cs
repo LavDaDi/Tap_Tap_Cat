@@ -15,6 +15,8 @@ public partial class CatSprite : UserControl
     private bool sleeping;
     private bool peeking;
 
+    internal bool CanMeow => IsVisible && !sleeping;
+
     public CatSprite()
     {
         InitializeComponent();
@@ -26,7 +28,25 @@ public partial class CatSprite : UserControl
         Unloaded += (_, _) => StopAmbientAnimations();
     }
 
-    internal void SetSleeping(bool value)
+    internal void ApplyAppearance(PetSettings settings)
+    {
+        double scale = settings.SizePercent / 100.0;
+        LayoutTransform = new ScaleTransform(scale, scale);
+        Mirror.ScaleX = settings.Edge == ScreenEdge.Left ? -1 : 1;
+        Bow.Visibility = settings.Accessory == CatAccessory.Bow ? Visibility.Visible : Visibility.Collapsed;
+        Hat.Visibility = settings.Accessory == CatAccessory.Hat ? Visibility.Visible : Visibility.Collapsed;
+
+        (Color fur, Color patch) = settings.Coat switch
+        {
+            CatCoat.Ginger => (Color.FromRgb(255, 207, 159), Color.FromRgb(216, 138, 98)),
+            CatCoat.Gray => (Color.FromRgb(215, 222, 234), Color.FromRgb(149, 161, 185)),
+            _ => (Color.FromRgb(255, 248, 236), Color.FromRgb(221, 201, 236))
+        };
+        Artwork.Resources["Fur"] = new SolidColorBrush(fur);
+        Artwork.Resources["Lavender"] = new SolidColorBrush(patch);
+    }
+
+    internal void SetSleeping(bool value, bool animate = true)
     {
         if (sleeping == value)
             return;
@@ -35,7 +55,7 @@ public partial class CatSprite : UserControl
         if (sleeping)
             StopTapping();
 
-        ApplyPose(IsVisible);
+        ApplyPose(animate && IsVisible);
         RefreshRestPose();
     }
 
@@ -123,6 +143,10 @@ public partial class CatSprite : UserControl
         if (!IsVisible || sleeping)
             return;
 
+        // The entire sprite mirrors on the left edge, including the paws.
+        if (Mirror.ScaleX < 0)
+            left = !left;
+
         // As the wrist turns, the raised palm folds into the pose that rests on the edge.
         AnimatePawPose(left ? LeftPalm : RightPalm, raised: 1, pressed: 0);
         AnimatePawPose(left ? LeftContact : RightContact, raised: 0, pressed: 1);
@@ -151,7 +175,7 @@ public partial class CatSprite : UserControl
 
     internal bool Mew()
     {
-        if (!IsVisible || sleeping)
+        if (!CanMeow)
             return false;
 
         Smile.Visibility = Visibility.Collapsed;
@@ -166,7 +190,7 @@ public partial class CatSprite : UserControl
         return true;
     }
 
-    private void EndMeow()
+    internal void EndMeow()
     {
         mouthTimer.Stop();
         MeowOpening.BeginAnimation(ScaleTransform.ScaleYProperty, null);

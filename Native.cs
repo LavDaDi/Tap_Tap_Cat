@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 
@@ -15,7 +16,9 @@ internal static class Native
         None = 0,
         Left = 1,
         Right = 2,
-        Alternate = 4
+        OtherMouse = 4,
+        Keyboard = 8,
+        Mouse = Left | Right | OtherMouse
     }
 
     internal static nint RootWindow(nint window) => window == 0 ? 0 : GetAncestor(window, 2);
@@ -29,13 +32,15 @@ internal static class Native
     internal static nint WatchWindowEvent(uint type, WinEventCallback callback) =>
         SetWinEventHook(type, type, 0, callback, 0, 0, 2); // WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS
 
-    internal static void MakeNonActivating(nint handle)
+    internal static void MakeNonActivating(nint handle, bool clickThrough = false)
     {
         const int extendedStyle = -20;
         const int noActivate = 0x08000000;
         const int toolWindow = 0x00000080;
+        const int transparent = 0x00000020;
         int style = GetWindowLong(handle, extendedStyle);
-        int previous = SetWindowLong(handle, extendedStyle, style | noActivate | toolWindow);
+        int previous = SetWindowLong(handle, extendedStyle,
+            style | noActivate | toolWindow | (clickThrough ? transparent : 0));
         int error = Marshal.GetLastPInvokeError();
         if (previous == 0 && error != 0)
             throw new Win32Exception(error);
@@ -49,12 +54,33 @@ internal static class Native
         return success;
     }
 
-    internal static void AnchorToCorner(nint handle, RectPixels area)
+    internal readonly record struct Display(string Id, string DeviceName, RectPixels WorkArea);
+
+    internal static List<Display> GetDisplays()
+    {
+        var displays = new List<Display>();
+        EnumDisplayMonitors(0, 0, (monitor, _, _, _) =>
+        {
+            var info = new MonitorInfoEx { Size = (uint)Marshal.SizeOf<MonitorInfoEx>() };
+            if (GetMonitorInfoEx(monitor, ref info) && !string.IsNullOrEmpty(info.DeviceName))
+            {
+                var device = new DisplayDevice { Size = (uint)Marshal.SizeOf<DisplayDevice>() };
+                // Use the physical monitor's interface name, since Windows can renumber DISPLAY names.
+                string id = EnumDisplayDevices(info.DeviceName, 0, ref device, 1) &&
+                    !string.IsNullOrEmpty(device.DeviceId) ? device.DeviceId : info.DeviceName;
+                displays.Add(new Display(id, info.DeviceName, info.WorkArea));
+            }
+            return true;
+        }, 0);
+        return displays;
+    }
+
+    internal static void AnchorToCorner(nint handle, RectPixels area, ScreenEdge edge)
     {
         if (!GetWindowRect(handle, out var window))
             return;
 
-        int x = area.Right - (window.Right - window.Left);
+        int x = edge == ScreenEdge.Left ? area.Left : area.Right - (window.Right - window.Left);
         int y = area.Bottom - (window.Bottom - window.Top);
         if (x != window.Left || y != window.Top)
             SetWindowPos(handle, 0, x, y, 0, 0, 0x0015); // SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
@@ -93,7 +119,7 @@ internal static class Native
             return TapInput.None;
 
         if (input.Header.Type == 1) // RIM_TYPEKEYBOARD
-            return (input.Data.KeyboardFlags & 1) == 0 ? TapInput.Alternate : TapInput.None;
+            return (input.Data.KeyboardFlags & 1) == 0 ? TapInput.Keyboard : TapInput.None;
         if (input.Header.Type != 0) // RIM_TYPEMOUSE
             return TapInput.None;
 
@@ -104,7 +130,7 @@ internal static class Native
         if ((buttons & 0x0004) != 0)
             taps |= TapInput.Right;
         if ((buttons & 0x0150) != 0) // Middle, X1 or X2 down
-            taps |= TapInput.Alternate;
+            taps |= TapInput.OtherMouse;
         return taps;
     }
 
@@ -120,6 +146,31 @@ internal static class Native
         internal uint Size;
         internal RectPixels Bounds, WorkArea;
         internal uint Flags;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct MonitorInfoEx
+    {
+        internal uint Size;
+        internal RectPixels Bounds, WorkArea;
+        internal uint Flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        internal string? DeviceName;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct DisplayDevice
+    {
+        internal uint Size;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        internal string? Name;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        internal string? Description;
+        internal uint Flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        internal string? DeviceId;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        internal string? Key;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -191,8 +242,19 @@ internal static class Native
     [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")]
     private static extern bool GetMonitorInfo(nint monitor, ref MonitorInfo info);
 
+    private delegate bool MonitorCallback(nint monitor, nint hdc, nint rect, nint data);
+
     [DllImport("user32.dll")]
-    private static extern bool GetWindowRect(nint window, out RectPixels rect);
+    private static extern bool EnumDisplayMonitors(nint hdc, nint rect, MonitorCallback callback, nint data);
+
+    [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")]
+    private static extern bool GetMonitorInfoEx(nint monitor, ref MonitorInfoEx info);
+
+    [DllImport("user32.dll", EntryPoint = "EnumDisplayDevicesW", CharSet = CharSet.Unicode)]
+    private static extern bool EnumDisplayDevices(string name, uint index, ref DisplayDevice device, uint flags);
+
+    [DllImport("user32.dll")]
+    internal static extern bool GetWindowRect(nint window, out RectPixels rect);
 
     [DllImport("user32.dll")]
     private static extern bool SetWindowPos(nint window, nint insertAfter, int x, int y, int width, int height, uint flags);

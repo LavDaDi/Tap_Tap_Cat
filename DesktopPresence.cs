@@ -7,7 +7,6 @@ namespace TapTapCat;
 
 internal sealed class DesktopPresence : IDisposable
 {
-    private static readonly TimeSpan SleepDelay = TimeSpan.FromSeconds(30);
     private readonly CatWindow cat;
     private readonly HwndSource source;
     private readonly nint handle;
@@ -22,10 +21,14 @@ internal sealed class DesktopPresence : IDisposable
     private long lastLeftTap = -100;
     private long lastRightTap = -100;
     private bool disposed;
+    private PetSettings settings;
 
-    internal DesktopPresence(CatWindow cat, nint startingWindow)
+    internal long TapCount { get; private set; }
+
+    internal DesktopPresence(CatWindow cat, nint startingWindow, PetSettings settings)
     {
         this.cat = cat;
+        this.settings = settings;
         handle = new WindowInteropHelper(cat).EnsureHandle();
         source = HwndSource.FromHwnd(handle);
         Native.MakeNonActivating(handle);
@@ -88,21 +91,56 @@ internal sealed class DesktopPresence : IDisposable
         PlaceCat();
     }
 
-    internal void UpdateIdleState() => cat.SetSleeping(Native.HasBeenIdleFor(SleepDelay));
+    internal void ApplySettings(PetSettings value)
+    {
+        settings = value;
+        UpdateIdleState();
+        PlaceCat();
+    }
+
+    internal void UpdateIdleState() => cat.SetSleeping(settings.SleepSeconds > 0 &&
+        Native.HasBeenIdleFor(TimeSpan.FromSeconds(settings.SleepSeconds)));
 
     internal void PlaceCat()
     {
         if (disposed)
             return;
 
-        nint monitor = Native.MonitorFromWindow(currentWindow != 0 ? currentWindow : handle, 2);
-        if (!Native.TryGetWorkArea(monitor, out var workArea))
+        if (!TryGetWorkArea(out var workArea))
             return;
 
         // Moving to a different monitor can resize the HWND during WM_DPICHANGED.
         // Read its new pixel dimensions before snapping it to the final corner.
-        Native.AnchorToCorner(handle, workArea);
-        Native.AnchorToCorner(handle, workArea);
+        Native.AnchorToCorner(handle, workArea, settings.Edge);
+        Native.AnchorToCorner(handle, workArea, settings.Edge);
+    }
+
+    internal void PlaceNotice(nint notice)
+    {
+        if (!TryGetWorkArea(out var area) || !Native.GetWindowRect(handle, out var catBounds))
+            return;
+
+        area.Bottom = Math.Max(area.Top, catBounds.Top - 6);
+        Native.AnchorToCorner(notice, area, settings.Edge);
+        Native.AnchorToCorner(notice, area, settings.Edge);
+    }
+
+    private bool TryGetWorkArea(out Native.RectPixels area)
+    {
+        if (settings.Monitor is not null)
+        {
+            foreach (var display in Native.GetDisplays())
+            {
+                if (display.Id == settings.Monitor)
+                {
+                    area = display.WorkArea;
+                    return true;
+                }
+            }
+        }
+
+        nint monitor = Native.MonitorFromWindow(currentWindow != 0 ? currentWindow : handle, 2);
+        return Native.TryGetWorkArea(monitor, out area);
     }
 
     private void Reveal()
@@ -138,7 +176,12 @@ internal sealed class DesktopPresence : IDisposable
         if (!cat.IsExpanded)
             return;
 
-        if ((input & Native.TapInput.Alternate) != 0)
+        if (!settings.Taps.HasFlag(TapSources.Mouse))
+            input &= ~Native.TapInput.Mouse;
+        if (!settings.Taps.HasFlag(TapSources.Keyboard))
+            input &= ~Native.TapInput.Keyboard;
+
+        if ((input & (Native.TapInput.Keyboard | Native.TapInput.OtherMouse)) != 0)
         {
             input |= nextLeft ? Native.TapInput.Left : Native.TapInput.Right;
             nextLeft = !nextLeft;
@@ -149,11 +192,13 @@ internal sealed class DesktopPresence : IDisposable
         {
             lastLeftTap = now;
             cat.Tap(left: true);
+            TapCount++;
         }
         if ((input & Native.TapInput.Right) != 0 && now - lastRightTap >= 65)
         {
             lastRightTap = now;
             cat.Tap(left: false);
+            TapCount++;
         }
     }
 
