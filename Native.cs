@@ -60,10 +60,10 @@ internal static class Native
             SetWindowPos(handle, 0, x, y, 0, 0, 0x0015); // SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
     }
 
-    internal static bool WasRecentlyActive(TimeSpan limit)
+    internal static bool HasBeenIdleFor(TimeSpan limit)
     {
         var info = new LastInputInfo { Size = (uint)Marshal.SizeOf<LastInputInfo>() };
-        return GetLastInputInfo(ref info) && unchecked((uint)Environment.TickCount - info.Tick) < limit.TotalMilliseconds;
+        return GetLastInputInfo(ref info) && unchecked((uint)Environment.TickCount - info.Tick) >= limit.TotalMilliseconds;
     }
 
     internal static void RegisterInput(nint window)

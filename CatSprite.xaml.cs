@@ -12,6 +12,7 @@ public partial class CatSprite : UserControl
     private readonly DispatcherTimer blinkTimer;
     private readonly DispatcherTimer mouthTimer;
     private bool blinking;
+    private bool sleeping;
 
     public CatSprite()
     {
@@ -20,21 +21,50 @@ public partial class CatSprite : UserControl
         blinkTimer.Tick += Blink;
         mouthTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(550) };
         mouthTimer.Tick += (_, _) => EndMeow();
-        IsVisibleChanged += (_, _) =>
+        IsVisibleChanged += (_, _) => RefreshRestPose();
+        Unloaded += (_, _) => StopAmbientAnimations();
+    }
+
+    internal void SetSleeping(bool value)
+    {
+        if (sleeping == value)
+            return;
+
+        sleeping = value;
+        if (sleeping)
+            StopTapping();
+
+        RefreshRestPose();
+    }
+
+    private void RefreshRestPose()
+    {
+        StopAmbientAnimations();
+        SleepMouth.Visibility = sleeping ? Visibility.Visible : Visibility.Collapsed;
+        if (!IsVisible)
+            return;
+
+        if (sleeping)
         {
-            if (IsVisible)
-                ScheduleBlink();
-            else
-            {
-                blinkTimer.Stop();
-                EndMeow();
-            }
-        };
-        Unloaded += (_, _) =>
-        {
-            blinkTimer.Stop();
-            EndMeow();
-        };
+            OpenEyes.Visibility = Visibility.Collapsed;
+            ClosedEyes.Visibility = Visibility.Visible;
+            Breath.BeginAnimation(TranslateTransform.YProperty,
+                new DoubleAnimation(0, -1.5, TimeSpan.FromSeconds(1.7))
+                {
+                    AutoReverse = true,
+                    RepeatBehavior = RepeatBehavior.Forever,
+                    EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+                });
+        }
+        else
+            ScheduleBlink();
+    }
+
+    private void StopAmbientAnimations()
+    {
+        blinkTimer.Stop();
+        Breath.BeginAnimation(TranslateTransform.YProperty, null);
+        EndMeow();
     }
 
     internal void SetPeeking(bool peeking, bool animate)
@@ -69,7 +99,7 @@ public partial class CatSprite : UserControl
 
     internal void Tap(bool left)
     {
-        if (!IsVisible)
+        if (!IsVisible || sleeping)
             return;
 
         // As the wrist turns, the raised palm folds into the pose that rests on the edge.
@@ -98,17 +128,28 @@ public partial class CatSprite : UserControl
         pose.BeginAnimation(ScaleTransform.ScaleYProperty, hit);
     }
 
-    internal void Mew()
+    internal bool Mew()
     {
+        if (!IsVisible || sleeping)
+            return false;
+
         Smile.Visibility = Visibility.Collapsed;
         MeowMouth.Visibility = Visibility.Visible;
+        var opening = new DoubleAnimationUsingKeyFrames();
+        opening.KeyFrames.Add(new LinearDoubleKeyFrame(0.15, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        opening.KeyFrames.Add(new LinearDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(130))));
+        opening.KeyFrames.Add(new LinearDoubleKeyFrame(0.15, KeyTime.FromTimeSpan(mouthTimer.Interval)));
+        MeowOpening.BeginAnimation(ScaleTransform.ScaleYProperty, opening);
+        mouthTimer.Stop();
         mouthTimer.Start();
+        return true;
     }
 
     private void EndMeow()
     {
         mouthTimer.Stop();
-        Smile.Visibility = Visibility.Visible;
+        MeowOpening.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        Smile.Visibility = sleeping ? Visibility.Collapsed : Visibility.Visible;
         MeowMouth.Visibility = Visibility.Collapsed;
     }
 

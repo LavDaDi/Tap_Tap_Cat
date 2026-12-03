@@ -7,6 +7,7 @@ namespace TapTapCat;
 
 internal sealed class DesktopPresence : IDisposable
 {
+    private static readonly TimeSpan SleepDelay = TimeSpan.FromSeconds(30);
     private readonly CatWindow cat;
     private readonly HwndSource source;
     private readonly nint handle;
@@ -43,6 +44,7 @@ internal sealed class DesktopPresence : IDisposable
         positionTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
         positionTimer.Tick += UpdatePlacement;
         positionTimer.Start();
+        UpdateIdleState();
         PlaceCat();
     }
 
@@ -82,8 +84,11 @@ internal sealed class DesktopPresence : IDisposable
         if (destroyHook == 0)
             expandedWindows.RemoveWhere(window => !Native.IsWindow(window));
         UpdateForeground();
+        UpdateIdleState();
         PlaceCat();
     }
+
+    internal void UpdateIdleState() => cat.SetSleeping(Native.HasBeenIdleFor(SleepDelay));
 
     internal void PlaceCat()
     {
@@ -128,6 +133,7 @@ internal sealed class DesktopPresence : IDisposable
         if (input == Native.TapInput.None)
             return;
 
+        cat.SetSleeping(false);
         UpdateForeground();
         if (!cat.IsExpanded)
             return;

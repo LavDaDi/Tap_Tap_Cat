@@ -26,7 +26,9 @@ public partial class CatWindow : Window
 
     internal void Tap(bool left) => Sprite.Tap(left);
 
-    internal void Mew() => Sprite.Mew();
+    internal void SetSleeping(bool sleeping) => Sprite.SetSleeping(sleeping);
+
+    internal bool Mew() => Sprite.Mew();
 
     private void RevealOnClick(object sender, MouseButtonEventArgs e)
     {

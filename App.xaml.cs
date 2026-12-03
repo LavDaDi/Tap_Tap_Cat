@@ -58,16 +58,11 @@ public partial class App : Application
                 }
                 show.Text = cat.IsVisible ? "Скрыть котика" : "Показать котика";
             };
-            var mute = new Forms.ToolStripMenuItem("Мяуканье") { CheckOnClick = true, Checked = true };
+            var mute = new Forms.ToolStripMenuItem("Звук мяуканья") { CheckOnClick = true, Checked = true };
             mute.CheckedChanged += (_, _) =>
             {
-                if (mute.Checked)
-                    ScheduleMeow();
-                else
-                {
-                    meowTimer!.Stop();
+                if (!mute.Checked)
                     meow.Stop();
-                }
             };
             menu.Items.Add(show);
             menu.Items.Add(mute);
@@ -76,15 +71,7 @@ public partial class App : Application
             tray = new Forms.NotifyIcon { Icon = icon, Text = "Tap Tap Cat", ContextMenuStrip = menu, Visible = true };
 
             meowTimer = new DispatcherTimer();
-            meowTimer.Tick += (_, _) =>
-            {
-                if (cat.IsVisible && cat.IsExpanded && Native.WasRecentlyActive(TimeSpan.FromMinutes(2)))
-                {
-                    cat.Mew();
-                    meow.Play();
-                }
-                ScheduleMeow();
-            };
+            meowTimer.Tick += (_, _) => PlayScheduledMeow(mute.Checked);
             ScheduleMeow();
         }
         catch (Exception error)
@@ -93,6 +80,14 @@ public partial class App : Application
                 MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown(1);
         }
+    }
+
+    private void PlayScheduledMeow(bool soundEnabled)
+    {
+        desktop!.UpdateIdleState();
+        if (cat!.Mew() && cat.IsExpanded && soundEnabled)
+            meow!.Play();
+        ScheduleMeow();
     }
 
     private void ScheduleMeow()
