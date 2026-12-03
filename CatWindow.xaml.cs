@@ -7,6 +7,7 @@ namespace TapTapCat;
 public partial class CatWindow : Window
 {
     internal bool IsExpanded { get; private set; } = true;
+    internal bool CanMeow => Sprite.CanMeow;
     internal event Action? RevealRequested;
 
     public CatWindow()
@@ -26,7 +27,17 @@ public partial class CatWindow : Window
 
     internal void Tap(bool left) => Sprite.Tap(left);
 
-    internal void Mew() => Sprite.Mew();
+    internal void ApplyAppearance(PetSettings settings)
+    {
+        Sprite.ApplyAppearance(settings);
+        UpdateLayout();
+    }
+
+    internal void SetSleeping(bool sleeping) => Sprite.SetSleeping(sleeping);
+
+    internal bool Mew() => Sprite.Mew();
+
+    internal void StopMeow() => Sprite.EndMeow();
 
     private void RevealOnClick(object sender, MouseButtonEventArgs e)
     {

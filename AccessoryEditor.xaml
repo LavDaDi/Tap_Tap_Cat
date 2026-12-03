@@ -1,0 +1,32 @@
+<Canvas x:Class="TapTapCat.AccessoryEditor"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        ClipToBounds="True" Visibility="Collapsed">
+    <Rectangle x:Name="Outline" Stroke="#784475" StrokeThickness="1.2" StrokeDashArray="3,2"
+               RadiusX="3" RadiusY="3" IsHitTestVisible="False" />
+    <Line x:Name="RotationStem" Stroke="#784475" StrokeThickness="1.2" IsHitTestVisible="False" />
+    <Thumb x:Name="MoveHandle" Cursor="SizeAll" ToolTip="Переместить аксессуар"
+           AutomationProperties.Name="Переместить аксессуар">
+        <Thumb.Template>
+            <ControlTemplate TargetType="Thumb">
+                <Border Background="Transparent" />
+            </ControlTemplate>
+        </Thumb.Template>
+    </Thumb>
+    <Thumb x:Name="RotateHandle" Cursor="Hand" Width="16" Height="16" ToolTip="Повернуть аксессуар"
+           AutomationProperties.Name="Повернуть аксессуар">
+        <Thumb.Template>
+            <ControlTemplate TargetType="Thumb">
+                <Ellipse Fill="#FFF8EC" Stroke="#784475" StrokeThickness="2" />
+            </ControlTemplate>
+        </Thumb.Template>
+    </Thumb>
+    <Thumb x:Name="SizeHandle" Cursor="SizeNWSE" Width="15" Height="15" ToolTip="Изменить размер аксессуара"
+           AutomationProperties.Name="Изменить размер аксессуара">
+        <Thumb.Template>
+            <ControlTemplate TargetType="Thumb">
+                <Rectangle Fill="#FFF8EC" Stroke="#784475" StrokeThickness="2" RadiusX="2" RadiusY="2" />
+            </ControlTemplate>
+        </Thumb.Template>
+    </Thumb>
+</Canvas>
