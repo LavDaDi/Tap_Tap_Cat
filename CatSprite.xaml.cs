@@ -42,13 +42,22 @@ public partial class CatSprite : UserControl
         if (!IsVisible)
             return;
 
-        var paw = left ? LeftPaw : RightPaw;
+        // As the wrist turns, the raised palm folds into the pose that rests on the edge.
+        AnimatePawPose(left ? LeftPalm : RightPalm, raised: 1, pressed: 0);
+        AnimatePawPose(left ? LeftContact : RightContact, raised: 0, pressed: 1);
+    }
+
+    private static void AnimatePawPose(ScaleTransform pose, double raised, double pressed)
+    {
         var hit = new DoubleAnimationUsingKeyFrames { FillBehavior = FillBehavior.Stop };
-        hit.KeyFrames.Add(new LinearDoubleKeyFrame(-4, KeyTime.FromTimeSpan(TimeSpan.Zero)));
-        hit.KeyFrames.Add(new LinearDoubleKeyFrame(17, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(42))));
-        hit.KeyFrames.Add(new EasingDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(113)),
+        hit.KeyFrames.Add(new LinearDoubleKeyFrame(pose.ScaleY, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        hit.KeyFrames.Add(new LinearDoubleKeyFrame(raised, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(15))));
+        hit.KeyFrames.Add(new EasingDoubleKeyFrame(pressed, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(42)),
+            new QuadraticEase { EasingMode = EasingMode.EaseIn }));
+        hit.KeyFrames.Add(new LinearDoubleKeyFrame(pressed, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(82))));
+        hit.KeyFrames.Add(new EasingDoubleKeyFrame(raised, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(155)),
             new QuadraticEase { EasingMode = EasingMode.EaseOut }));
-        paw.BeginAnimation(TranslateTransform.YProperty, hit);
+        pose.BeginAnimation(ScaleTransform.ScaleYProperty, hit);
     }
 
     internal void Mew()

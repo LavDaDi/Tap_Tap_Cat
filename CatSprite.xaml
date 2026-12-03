@@ -43,6 +43,25 @@
                     </DrawingGroup>
                 </DrawingImage.Drawing>
             </DrawingImage>
+            <DrawingImage x:Key="PawBackArt">
+                <DrawingImage.Drawing>
+                    <DrawingGroup>
+                        <GeometryDrawing Brush="{StaticResource Fur}"
+                                         Geometry="M 1,20 C 1,11 6,5 15,3 C 20,2 24,3 28,5
+                                                   C 32,5 37,6 38,9 C 44,10 46,15 44,19
+                                                   C 42,25 9,27 2,24 Q 1,23 1,20 Z">
+                            <GeometryDrawing.Pen>
+                                <Pen Brush="{StaticResource Ink}" Thickness="3" LineJoin="Round" />
+                            </GeometryDrawing.Pen>
+                        </GeometryDrawing>
+                        <GeometryDrawing Geometry="M 31,6 Q 35,9 35,13 M 39,10 Q 42,13 42,16">
+                            <GeometryDrawing.Pen>
+                                <Pen Brush="{StaticResource Blush}" Thickness="2" StartLineCap="Round" EndLineCap="Round" />
+                            </GeometryDrawing.Pen>
+                        </GeometryDrawing>
+                    </DrawingGroup>
+                </DrawingImage.Drawing>
+            </DrawingImage>
         </Canvas.Resources>
 
         <!-- Curled tail and wide, low head. -->
@@ -78,22 +97,34 @@
                  Width="8" Height="10" Fill="#D98899" Stroke="{StaticResource Ink}" StrokeThickness="1.8" />
 
         <Image Canvas.Left="24" Canvas.Top="99" Width="48" Height="53" Source="{StaticResource PawArt}"
-               RenderTransformOrigin="0.5,0.5">
+               RenderTransformOrigin="0.5,0.62">
             <Image.RenderTransform>
                 <TransformGroup>
                     <RotateTransform Angle="-19" />
-                    <TranslateTransform x:Name="LeftPaw" />
+                    <ScaleTransform x:Name="LeftPalm" />
                 </TransformGroup>
             </Image.RenderTransform>
         </Image>
         <Image Canvas.Left="119" Canvas.Top="96" Width="48" Height="53" Source="{StaticResource PawArt}"
-               RenderTransformOrigin="0.5,0.5">
+               RenderTransformOrigin="0.5,0.62">
             <Image.RenderTransform>
                 <TransformGroup>
                     <ScaleTransform ScaleX="-1" />
                     <RotateTransform Angle="17" />
-                    <TranslateTransform x:Name="RightPaw" />
+                    <ScaleTransform x:Name="RightPalm" />
                 </TransformGroup>
+            </Image.RenderTransform>
+        </Image>
+        <Image Canvas.Left="26" Canvas.Top="114" Width="51" Height="28" Source="{StaticResource PawBackArt}"
+               RenderTransformOrigin="0.5,0.62">
+            <Image.RenderTransform>
+                <ScaleTransform x:Name="LeftContact" ScaleY="0" />
+            </Image.RenderTransform>
+        </Image>
+        <Image Canvas.Left="115" Canvas.Top="112" Width="51" Height="28" Source="{StaticResource PawBackArt}"
+               RenderTransformOrigin="0.5,0.62">
+            <Image.RenderTransform>
+                <ScaleTransform x:Name="RightContact" ScaleX="-1" ScaleY="0" />
             </Image.RenderTransform>
         </Image>
     </Canvas>
