@@ -13,6 +13,7 @@ public partial class CatSprite : UserControl
     private readonly DispatcherTimer mouthTimer;
     private bool blinking;
     private bool sleeping;
+    private bool peeking;
 
     public CatSprite()
     {
@@ -34,6 +35,7 @@ public partial class CatSprite : UserControl
         if (sleeping)
             StopTapping();
 
+        ApplyPose(IsVisible);
         RefreshRestPose();
     }
 
@@ -69,29 +71,48 @@ public partial class CatSprite : UserControl
 
     internal void SetPeeking(bool peeking, bool animate)
     {
+        this.peeking = peeking;
         if (peeking)
             StopTapping();
 
-        TapPaws.IsHitTestVisible = !peeking;
-        GripPaws.IsHitTestVisible = peeking;
-        Move(BodyTilt, RotateTransform.AngleProperty, peeking ? -35 : 0, animate);
-        Move(BodyPosition, TranslateTransform.XProperty, peeking ? 73 : 0, animate);
-        Move(BodyPosition, TranslateTransform.YProperty, peeking ? 0 : 24, animate);
-        Move(TapPaws, OpacityProperty, peeking ? 0 : 1, animate);
-        Move(GripPaws, OpacityProperty, peeking ? 1 : 0, animate);
+        ApplyPose(animate);
     }
 
-    private static void Move(DependencyObject target, DependencyProperty property, double value, bool animate)
+    private void ApplyPose(bool animate)
+    {
+        double sleepOffset = peeking ? 22 : 0;
+        var duration = TimeSpan.FromMilliseconds(animate ? (sleeping ? 340 : 240) : 0);
+        bool hanging = peeking && !sleeping;
+        bool upright = !peeking && !sleeping;
+
+        TapPaws.IsHitTestVisible = upright;
+        GripPaws.IsHitTestVisible = hanging;
+        SleepPaws.IsHitTestVisible = sleeping;
+
+        Move(BodyTilt, RotateTransform.AngleProperty, sleeping ? -21 : hanging ? -35 : 0, duration);
+        Move(BodyPosition, TranslateTransform.XProperty, sleeping ? sleepOffset : hanging ? 73 : 0, duration);
+        Move(BodyPosition, TranslateTransform.YProperty, sleeping ? 27 : hanging ? 0 : 24, duration,
+            falling: sleeping && peeking);
+        Move(TapPawsLowering, TranslateTransform.YProperty, sleeping ? 16 : 0, duration);
+        Move(GripPawsLowering, TranslateTransform.YProperty, sleeping ? 32 : 0, duration);
+        Move(SleepPawsPosition, TranslateTransform.XProperty, sleepOffset, duration);
+        Move(TapPaws, OpacityProperty, upright ? 1 : 0, duration);
+        Move(GripPaws, OpacityProperty, hanging ? 1 : 0, duration);
+        Move(SleepPaws, OpacityProperty, sleeping ? 1 : 0, duration);
+    }
+
+    private static void Move(DependencyObject target, DependencyProperty property, double value, TimeSpan duration,
+        bool falling = false)
     {
         var animationTarget = (IAnimatable)target;
         double previous = (double)target.GetValue(property);
         animationTarget.BeginAnimation(property, null);
         target.SetValue(property, value);
-        if (animate)
+        if (duration > TimeSpan.Zero && previous != value)
         {
-            animationTarget.BeginAnimation(property, new DoubleAnimation(previous, value, TimeSpan.FromMilliseconds(240))
+            animationTarget.BeginAnimation(property, new DoubleAnimation(previous, value, duration)
             {
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+                EasingFunction = new CubicEase { EasingMode = falling ? EasingMode.EaseIn : EasingMode.EaseOut },
                 FillBehavior = FillBehavior.Stop
             });
         }
