@@ -84,7 +84,7 @@
             </DrawingImage>
         </Canvas.Resources>
 
-        <Canvas>
+        <Canvas x:Name="Body">
             <Canvas.RenderTransform>
                 <TransformGroup>
                     <RotateTransform x:Name="BodyTilt" CenterX="94" CenterY="97" />

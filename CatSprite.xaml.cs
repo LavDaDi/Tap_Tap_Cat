@@ -35,6 +35,8 @@ public partial class CatSprite : UserControl
         Mirror.ScaleX = settings.Edge == ScreenEdge.Left ? -1 : 1;
         Bow.Visibility = settings.Accessory == CatAccessory.Bow ? Visibility.Visible : Visibility.Collapsed;
         Hat.Visibility = settings.Accessory == CatAccessory.Hat ? Visibility.Visible : Visibility.Collapsed;
+        ApplyAccessoryPlacement(CatAccessory.Bow, settings.BowPlacement);
+        ApplyAccessoryPlacement(CatAccessory.Hat, settings.HatPlacement);
 
         (Color fur, Color patch) = settings.Coat switch
         {
@@ -45,6 +47,18 @@ public partial class CatSprite : UserControl
         Artwork.Resources["Fur"] = new SolidColorBrush(fur);
         Artwork.Resources["Lavender"] = new SolidColorBrush(patch);
     }
+
+    internal void ApplyAccessoryPlacement(CatAccessory accessory, AccessoryPlacement placement)
+    {
+        var anchor = AccessoryPlacement.DefaultFor(accessory);
+        Matrix transform = Matrix.Identity;
+        transform.ScaleAt(placement.Scale, placement.Scale, anchor.X, anchor.Y);
+        transform.RotateAt(placement.Angle, anchor.X, anchor.Y);
+        transform.Translate(placement.X - anchor.X, placement.Y - anchor.Y);
+        (accessory == CatAccessory.Hat ? Hat : Bow).RenderTransform = new MatrixTransform(transform);
+    }
+
+    internal GeneralTransform AccessoryCoordinates(Visual target) => Body.TransformToVisual(target);
 
     internal void SetSleeping(bool value, bool animate = true)
     {

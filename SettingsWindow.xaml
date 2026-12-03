@@ -78,9 +78,15 @@
                     <Grid>
                         <local:CatSprite x:Name="Preview" HorizontalAlignment="Center" VerticalAlignment="Bottom"
                                          IsHitTestVisible="False" />
-                        <Border VerticalAlignment="Bottom" BorderBrush="#BAAABC" BorderThickness="0,0,0,1" />
+                        <Border VerticalAlignment="Bottom" BorderBrush="#BAAABC" BorderThickness="0,0,0,1"
+                                IsHitTestVisible="False" />
+                        <local:AccessoryEditor x:Name="AccessoryEditor" />
                     </Grid>
                 </Border>
+                <TextBlock x:Name="AccessoryHelp" Margin="0,8,0,0" TextWrapping="Wrap" Foreground="#685461"
+                           Visibility="Collapsed" />
+                <Button x:Name="ResetPlacement" Click="ResetAccessoryPlacement" HorizontalAlignment="Left"
+                        Margin="0,8,0,0" Visibility="Collapsed">Сбросить правки аксессуара</Button>
             </StackPanel>
         </Grid>
     </DockPanel>
