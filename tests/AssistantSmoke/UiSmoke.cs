@@ -42,6 +42,32 @@ internal static class UiSmoke
                     if (!prompt.Text.Contains("проверь отчёт") || store.LoadJobs().Count != 1)
                         throw new InvalidOperationException("Dictation must fill the editable draft without sending.");
 
+                    prompt.Text = "убери это напоминание";
+                    Click(window, "SendButton");
+                    if (store.ActiveReminders().Count != 0)
+                        throw new InvalidOperationException("The typed cancellation did not reach the reminder store.");
+                    prompt.Text = "напомни через 25 минут открыть отчёт";
+                    Click(window, "SendButton");
+                    Click(window, "DeleteChatButton");
+                    Click(window, "BackButton");
+                    if (store.LoadJobs().Count != 1 || store.ActiveReminders().Count != 1)
+                        throw new InvalidOperationException("Backing out of the delete panel changed the chat or reminder.");
+                    Click(window, "DeleteChatButton");
+                    Click(window, "KeepRemindersButton");
+                    if (store.LoadJobs().Count != 0 || store.ActiveReminders() is not [{ JobId: null }])
+                        throw new InvalidOperationException("The keep-reminders button did not detach the reminder.");
+
+                    var reminders = new RemindersWindow(store) { Owner = window };
+                    reminders.Loaded += (_, _) =>
+                    {
+                        ((ListBox)reminders.FindName("ReminderList")).SelectedIndex = 0;
+                        Click(reminders, "CancelButton");
+                        reminders.Close();
+                    };
+                    reminders.ShowDialog();
+                    if (store.ActiveReminders().Count != 0)
+                        throw new InvalidOperationException("The global reminders window did not cancel the detached reminder.");
+
                     window.UpdateLayout();
                     var bitmap = new RenderTargetBitmap((int)window.ActualWidth, (int)window.ActualHeight, 96, 96, PixelFormats.Pbgra32);
                     bitmap.Render(window);
@@ -54,6 +80,7 @@ internal static class UiSmoke
                     window.Exit();
                     cat.Close();
                     Console.WriteLine("PASS WPF chat executes a typed timer and leaves dictated text editable");
+                    Console.WriteLine("PASS WPF typed cancellation, back, delete-and-keep, and global reminder cancellation");
                 }
                 catch (Exception error) { failure = error; }
                 finally { app.Shutdown(); }
@@ -66,4 +93,7 @@ internal static class UiSmoke
         if (failure is not null)
             throw new InvalidOperationException("WPF integration test failed.", failure);
     }
+
+    private static void Click(Window window, string name) =>
+        ((Button)window.FindName(name)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 }

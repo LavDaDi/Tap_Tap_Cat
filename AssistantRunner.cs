@@ -9,6 +9,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using static TapTapCat.AssistantWindow;
 
 namespace TapTapCat;
 
@@ -43,11 +44,28 @@ internal sealed class AssistantRunner(AssistantStore store, IAssistantModel mode
         try
         {
             job.Status = JobStatus.Working;
+            job.ChoosingReminder = false;
             Record(job);
+            if (job.Turns.LastOrDefault() is { Role: "user" } cancellationRequest &&
+                LocalRequests.IsReminderCancellation(cancellationRequest.Text))
+            {
+                var reminders = store.ActiveReminders(job.Id);
+                var response = reminders.Count switch
+                {
+                    0 => L("В этом чате нет активных напоминаний. Проверь общий список «Напоминания».",
+                        "There are no active reminders in this chat. Check the Reminders list."),
+                    1 => CancellationText(reminders[0], store.CancelReminder(reminders[0].Id)),
+                    _ => L("Какое напоминание отменить? Выбери его ниже.", "Which reminder should I cancel? Choose it below.")
+                };
+                job.ChoosingReminder = reminders.Count > 1;
+                job.Status = job.ChoosingReminder ? JobStatus.Waiting : JobStatus.Done;
+                job.Turns.Add(new("assistant", response));
+                return;
+            }
             if (job.Turns.LastOrDefault() is { Role: "user" } user && job.Files.Count == 0 &&
                 LocalRequests.TryParse(user.Text, clock.GetUtcNow(), zone, out var due, out string title))
             {
-                string text = Schedule($"{job.Id}-{job.Turns.Count}", title, due);
+                string text = Schedule(job.Id, $"{job.Id}-{job.Turns.Count}", title, due);
                 job.Turns.Add(new("assistant", text));
                 job.Status = JobStatus.Done;
                 return;
@@ -140,6 +158,25 @@ internal sealed class AssistantRunner(AssistantStore store, IAssistantModel mode
             Record(job);
         }
     }
+
+    internal void CancelReminderChoice(AssistantJob job, Reminder reminder)
+    {
+        if (!job.ChoosingReminder || reminder.JobId != job.Id)
+            return;
+
+        var result = store.CancelReminder(reminder.Id);
+        job.Turns.Add(new("assistant", CancellationText(reminder, result)));
+        job.ChoosingReminder = result != ReminderCancellation.Cancelled && store.ActiveReminders(job.Id).Count > 0;
+        job.Status = job.ChoosingReminder ? JobStatus.Waiting : JobStatus.Done;
+        Record(job);
+    }
+
+    internal static string CancellationText(Reminder reminder, ReminderCancellation result) => result switch
+    {
+        ReminderCancellation.Cancelled => L($"Отменил напоминание «{reminder.Title}».", $"Cancelled reminder “{reminder.Title}”."),
+        ReminderCancellation.AlreadyNotified => L($"Напоминание «{reminder.Title}» уже сработало.", $"Reminder “{reminder.Title}” has already fired."),
+        _ => L($"Напоминание «{reminder.Title}» уже неактивно.", $"Reminder “{reminder.Title}” is no longer active.")
+    };
 
     internal async Task ApproveAsync(AssistantJob job, ToolCall reviewed, ModelOptions options, CancellationToken cancellation)
     {
@@ -251,9 +288,9 @@ internal sealed class AssistantRunner(AssistantStore store, IAssistantModel mode
                 int seconds = args.GetProperty("seconds").GetInt32();
                 if (seconds <= 0)
                     throw new ArgumentException("Длительность должна быть больше нуля.");
-                return Schedule(id, Required(args, "title", 250), clock.GetUtcNow().AddSeconds(seconds));
+                return Schedule(job.Id, id, Required(args, "title", 250), clock.GetUtcNow().AddSeconds(seconds));
             case "set_reminder":
-                return Schedule(id, Required(args, "title", 250), When(args, "time"));
+                return Schedule(job.Id, id, Required(args, "title", 250), When(args, "time"));
             case "read_attachment":
                 int index = args.GetProperty("index").GetInt32() - 1;
                 if (index < 0 || index >= job.Files.Count)
@@ -280,11 +317,12 @@ internal sealed class AssistantRunner(AssistantStore store, IAssistantModel mode
         }
     }
 
-    private string Schedule(string id, string title, DateTimeOffset due)
+    private string Schedule(string jobId, string id, string title, DateTimeOffset due)
     {
         if (due <= clock.GetUtcNow())
             throw new ArgumentException("Укажи время в будущем.");
-        store.AddReminder(new(id, title, due));
+        if (!store.AddReminder(new(id, title, due, jobId)))
+            return L($"Напоминание «{title}» уже завершено или отменено.", $"Reminder “{title}” has already fired or been cancelled.");
         return $"Напомню {TimeZoneInfo.ConvertTime(due, zone):dd.MM.yyyy в HH:mm:ss}. {title}";
     }
 

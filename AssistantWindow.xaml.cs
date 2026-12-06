@@ -24,6 +24,7 @@ public partial class AssistantWindow : Window
     private readonly List<AssistantJob> history;
     private readonly List<string> attachments = [];
     private AssistantJob? selected;
+    private AssistantJob? deletionTarget;
     private ToolCall? shownApproval;
     private CancellationTokenSource? active;
     private AssistantSetup? setup;
@@ -44,6 +45,9 @@ public partial class AssistantWindow : Window
         InitializeComponent();
         HistoryTitle.Text = L("Поручения", "Tasks");
         NewButton.Content = L("Новое поручение", "New task");
+        RemindersButton.Content = L("Напоминания", "Reminders");
+        DeleteChatButton.Content = L("Удалить чат", "Delete chat");
+        BackButton.Content = L("Назад", "Back");
         SetupButton.Content = L("Подключения", "Connections");
         SendButton.Content = L("Отправить", "Send");
         AttachButton.Content = L("Приложить файлы", "Attach files");
@@ -109,6 +113,7 @@ public partial class AssistantWindow : Window
     {
         if (changingSelection || !IsLoaded)
             return;
+        deletionTarget = null;
         selected = Jobs.SelectedItem as AssistantJob;
         Refresh();
     }
@@ -117,6 +122,7 @@ public partial class AssistantWindow : Window
     {
         Jobs.SelectedItem = null;
         selected = null;
+        deletionTarget = null;
         attachments.Clear();
         Prompt.Clear();
         Refresh();
@@ -161,6 +167,9 @@ public partial class AssistantWindow : Window
         if (shownApproval is not null)
             ApprovalText.Text = AssistantRunner.Review(shownApproval);
         bool busy = active is not null;
+        DeleteChatButton.IsEnabled = CanDeleteChat;
+        RefreshDeletePanel();
+        RefreshReminderChoices(busy);
         StopButton.IsEnabled = busy;
         SendButton.IsEnabled = !busy && selected?.Status != JobStatus.Uncertain;
         SetupButton.IsEnabled = !busy;
@@ -177,6 +186,101 @@ public partial class AssistantWindow : Window
                 "OpenAI receives the messages, extracted attachment text, and tool results for this task.")
             : "";
         TranscriptScroll.ScrollToEnd();
+    }
+
+    private bool CanDeleteChat => active is null &&
+        selected is { Status: not (JobStatus.Working or JobStatus.Uncertain), ExternalInProgress: false };
+
+    private void RefreshReminderChoices(bool busy)
+    {
+        ReminderChoices.Children.Clear();
+        if (selected is not { ChoosingReminder: true } job)
+            return;
+        foreach (var reminder in store.ActiveReminders(job.Id))
+        {
+            var button = new Button
+            {
+                Content = new TextBlock
+                {
+                    Text = L("Отменить", "Cancel") + $" «{reminder.Title}» · {reminder.Due.ToLocalTime():g}",
+                    TextWrapping = TextWrapping.Wrap
+                },
+                IsEnabled = !busy,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Margin = new Thickness(0, 0, 6, 6)
+            };
+            button.Click += (_, _) =>
+            {
+                if (selected == job && active is null)
+                    runner.CancelReminderChoice(job, reminder);
+            };
+            ReminderChoices.Children.Add(button);
+        }
+        if (ReminderChoices.Children.Count == 0)
+            ReminderChoices.Children.Add(new TextBlock
+            {
+                Text = L("В этом чате больше нет активных напоминаний.", "No active reminders remain in this chat.")
+            });
+    }
+
+    private void OpenReminders(object sender, RoutedEventArgs e)
+    {
+        new RemindersWindow(store) { Owner = this }.ShowDialog();
+        Refresh();
+    }
+
+    private void ReviewDeleteChat(object sender, RoutedEventArgs e)
+    {
+        if (!CanDeleteChat)
+            return;
+        deletionTarget = selected;
+        Refresh();
+        BackButton.Focus();
+    }
+
+    private void RefreshDeletePanel()
+    {
+        if (deletionTarget is not { } target || target != selected || !CanDeleteChat)
+        {
+            DeletePanel.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        int count = store.ActiveReminders(target.Id).Count;
+        DeletePanel.Visibility = Visibility.Visible;
+        DeleteText.Text = count > 0
+            ? L($"Удалить чат «{target.Title}»? Активных напоминаний: {count}.",
+                $"Delete chat “{target.Title}”? Active reminders: {count}.")
+            : L($"Удалить чат «{target.Title}»?", $"Delete chat “{target.Title}”?");
+        KeepRemindersButton.Content = count > 0
+            ? L("Удалить чат и сохранить напоминания", "Delete chat and keep reminders")
+            : L("Удалить чат", "Delete chat");
+        CancelRemindersButton.Content = L("Удалить чат и отменить напоминания", "Delete chat and cancel reminders");
+        CancelRemindersButton.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void DeleteChatKeepingReminders(object sender, RoutedEventArgs e) => DeleteChat(cancelReminders: false);
+    private void DeleteChatCancellingReminders(object sender, RoutedEventArgs e) => DeleteChat(cancelReminders: true);
+    private void DismissDeleteChat(object sender, RoutedEventArgs e)
+    {
+        deletionTarget = null;
+        Refresh();
+        DeleteChatButton.Focus();
+    }
+
+    private void DeleteChat(bool cancelReminders)
+    {
+        if (!CanDeleteChat || deletionTarget is not { } target || target != selected)
+            return;
+        if (!store.DeleteJob(target.Id, cancelReminders))
+            return;
+
+        changingSelection = true;
+        history.Remove(target);
+        Jobs.Items.Refresh();
+        changingSelection = false;
+        NewJob(this, new RoutedEventArgs());
+        VoiceState.Text = L("Чат удалён.", "Chat deleted.");
     }
 
     private void AddResult(string label, string path)
@@ -227,14 +331,17 @@ public partial class AssistantWindow : Window
             return;
         var options = Options;
         var job = selected ?? new AssistantJob { Title = text[..Math.Min(text.Length, 90)] };
-        if (!AllowCloud(job, options))
+        bool cancelReminder = LocalRequests.IsReminderCancellation(text);
+        if (!cancelReminder && !AllowCloud(job, options))
             return;
         try
         {
             var imported = new List<JobFile>();
-            foreach (string source in attachments)
-                imported.Add(AssistantFiles.Import(Path.Combine(store.Root, "Attachments", job.Id), source));
+            if (!cancelReminder)
+                foreach (string source in attachments)
+                    imported.Add(AssistantFiles.Import(Path.Combine(store.Root, "Attachments", job.Id), source));
             AssistantRunner.SkipOutstanding(job);
+            deletionTarget = null;
             job.Files.AddRange(imported);
             job.Turns.Add(new("user", text));
             if (selected is null)
@@ -247,7 +354,8 @@ public partial class AssistantWindow : Window
                 changingSelection = false;
             }
             Prompt.Clear();
-            attachments.Clear();
+            if (!cancelReminder)
+                attachments.Clear();
             await RunAsync(cancellation => runner.RunAsync(job, options, cancellation));
         }
         catch (Exception error)

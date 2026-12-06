@@ -22,6 +22,8 @@
             <StackPanel DockPanel.Dock="Top">
                 <TextBlock x:Name="HistoryTitle" FontSize="17" FontWeight="SemiBold" Margin="0,0,0,12" />
                 <Button x:Name="NewButton" Click="NewJob" Margin="0,0,0,10" />
+                <Button x:Name="RemindersButton" Click="OpenReminders" Margin="0,0,0,6" />
+                <Button x:Name="DeleteChatButton" Click="ReviewDeleteChat" Margin="0,0,0,10" />
             </StackPanel>
             <ListBox x:Name="Jobs" SelectionChanged="SelectJob" ItemTemplate="{StaticResource JobTemplate}"
                      BorderBrush="#E0D6DF" Background="#FFFDF9" ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
@@ -63,6 +65,18 @@
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
                     <StackPanel x:Name="ResultButtons" />
+                    <StackPanel x:Name="ReminderChoices" />
+                    <Border x:Name="DeletePanel" Visibility="Collapsed" Background="#FFF1DA"
+                            CornerRadius="7" Padding="10" Margin="0,8,6,0">
+                        <StackPanel>
+                            <TextBlock x:Name="DeleteText" TextWrapping="Wrap" Margin="0,0,0,8" />
+                            <WrapPanel>
+                                <Button x:Name="KeepRemindersButton" Click="DeleteChatKeepingReminders" Margin="0,0,8,6" />
+                                <Button x:Name="CancelRemindersButton" Click="DeleteChatCancellingReminders" Margin="0,0,8,6" />
+                                <Button x:Name="BackButton" Click="DismissDeleteChat" Margin="0,0,8,6" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
                     <StackPanel x:Name="ApprovalPanel" Visibility="Collapsed" Margin="0,8,6,0">
                         <TextBox x:Name="ApprovalText" IsReadOnly="True" TextWrapping="Wrap" Padding="8"
                                  MaxHeight="210" VerticalScrollBarVisibility="Auto" Background="#FFF1DA" />

@@ -6,6 +6,11 @@ namespace TapTapCat;
 
 internal static partial class LocalRequests
 {
+    [GeneratedRegex(@"^(?:(?:убери|отмени|удали)\s+(?:(?:это|этот|моё|мое|мой)\s+)?(?:напоминание|таймер)|(?:cancel|remove|delete)\s+(?:(?:this|the|my)\s+)?(?:reminder|timer))\s*[.!?]?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex CancelReminder();
+
+    internal static bool IsReminderCancellation(string request) => CancelReminder().IsMatch(request);
+
     [GeneratedRegex(@"^(?:(?:поставь|запусти)\s+таймер\s+на|(?:set|start)\s+(?:a\s+)?timer\s+for)\s+(?<n>[0-9]{1,6})\s*(?<unit>сек(?:унд[уы]?|\.)?|мин(?:ут[уы]?|\.)?|час(?:а|ов)?|seconds?|secs?|minutes?|mins?|hours?|hrs?)\s*[.!]?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Timer();
 

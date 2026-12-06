@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Data.Sqlite;
 using TapTapCat;
 using UglyToad.PdfPig.Content;
 using UglyToad.PdfPig.Core;
@@ -39,6 +40,7 @@ try
     Check(LocalRequests.TryParse("напомни завтра в 09:00 открыть отчёт", clock.Now, TimeZoneInfo.Utc, out var due, out _) &&
         due == new DateTimeOffset(2026, 12, 7, 9, 0, 0, TimeSpan.Zero), "absolute local reminder");
     CheckAttachments(root);
+    await CheckReminderManagementAsync(root, clock);
 
     foreach (var provider in new[] { ModelKind.Ollama, ModelKind.OpenAI })
     {
@@ -149,6 +151,83 @@ finally
 }
 
 static AssistantJob Job(string text) => new() { Title = text, Turns = [new("user", text)] };
+
+static async Task CheckReminderManagementAsync(string root, FixedClock clock)
+{
+    string folder = Path.Combine(root, "legacy-reminders");
+    Directory.CreateDirectory(folder);
+    var legacyJob = Job("открыть отчёт");
+    var legacy = new Reminder(legacyJob.Id + "-1", "открыть отчёт", clock.Now.AddHours(1), legacyJob.Id);
+    using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+    {
+        DataSource = Path.Combine(folder, "assistant.db"), Pooling = false
+    }.ToString()))
+    {
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            CREATE TABLE jobs (id TEXT PRIMARY KEY, created INTEGER NOT NULL, data TEXT NOT NULL);
+            CREATE TABLE reminders (id TEXT PRIMARY KEY, title TEXT NOT NULL, due INTEGER NOT NULL, notified INTEGER NOT NULL DEFAULT 0);
+            INSERT INTO jobs VALUES ($job, 0, $data);
+            INSERT INTO reminders (id,title,due) VALUES ($id,$title,$due);
+            """;
+        command.Parameters.AddWithValue("$job", legacyJob.Id);
+        command.Parameters.AddWithValue("$data", JsonSerializer.Serialize(legacyJob));
+        command.Parameters.AddWithValue("$id", legacy.Id);
+        command.Parameters.AddWithValue("$title", legacy.Title);
+        command.Parameters.AddWithValue("$due", legacy.Due.ToUnixTimeMilliseconds());
+        command.ExecuteNonQuery();
+    }
+
+    using var http = new HttpClient(new FakeApi(ModelKind.OpenAI) { Offline = true });
+    using (var migrated = new AssistantStore(folder))
+    {
+        Check(migrated.ActiveReminders(legacyJob.Id).Single() == legacy, "migration links the old reminder to its chat");
+        var runner = new AssistantRunner(migrated, new AssistantModels(http), new AssistantGoogle(http, migrated), clock, TimeZoneInfo.Utc);
+        var job = migrated.LoadJobs().Single();
+        job.Files.Add(new("old.md", "unused"));
+        job.Turns.Add(new("user", "убери это напоминание"));
+        await runner.RunAsync(job, new(ModelKind.OpenAI, "offline-test"), default);
+        Check(job.Status == JobStatus.Done && migrated.ActiveReminders().Count == 0,
+            "typed cancellation works locally even when the chat has attachments and OpenAI is selected");
+        Check(!migrated.AddReminder(legacy), "replaying a tool call cannot revive a cancelled ID");
+    }
+
+    using var store = new AssistantStore(folder);
+    Check(store.TakeDue(legacy.Due).Count == 0, "cancelled legacy reminder stays silent after restart");
+    var assistant = new AssistantRunner(store, new AssistantModels(http), new AssistantGoogle(http, store), clock, TimeZoneInfo.Utc);
+    var empty = Job("убери это напоминание");
+    await assistant.RunAsync(empty, new(), default);
+    Check(empty.Status == JobStatus.Done && empty.Turns.Last().Text.Contains("Напоминания"),
+        "no matching reminder directs the user to the global list");
+
+    var keep = Job("убери это напоминание");
+    var first = new Reminder(keep.Id + "-first", "Первое", clock.Now.AddMinutes(2), keep.Id);
+    var second = new Reminder(keep.Id + "-second", "Второе", clock.Now.AddMinutes(3), keep.Id);
+    store.AddReminder(first);
+    store.AddReminder(second);
+    await assistant.RunAsync(keep, new(), default);
+    Check(keep.ChoosingReminder && store.ActiveReminders(keep.Id).Count == 2, "multiple matches wait for an explicit choice");
+    assistant.CancelReminderChoice(keep, first);
+    Check(!keep.ChoosingReminder && store.ActiveReminders(keep.Id).Single() == second, "only the selected reminder is cancelled");
+
+    string artifact = Path.Combine(folder, "result.md");
+    File.WriteAllText(artifact, "результат");
+    keep.Results.Add(new("result.md", artifact));
+    store.Save(keep);
+    Check(store.DeleteJob(keep.Id, cancelReminders: false) && store.ActiveReminders().Single() == (second with { JobId = null }) &&
+        File.Exists(artifact) && store.LoadJobs().Any(job => job.Id == empty.Id),
+        "delete and keep detaches the reminder and preserves the generated file and other chats");
+    Check(store.TakeDue(second.Due).Single() == "Второе" &&
+        store.CancelReminder(second.Id) == ReminderCancellation.AlreadyNotified, "already delivered reminder cannot be cancelled");
+
+    var discard = Job("удалить вместе с напоминанием");
+    var dueNow = new Reminder(discard.Id + "-1", "Отменённое", clock.Now, discard.Id);
+    store.Save(discard);
+    store.AddReminder(dueNow);
+    Check(store.DeleteJob(discard.Id, cancelReminders: true) && store.TakeDue(clock.Now).Count == 0 &&
+        !store.LoadJobs().Any(job => job.Id == discard.Id), "delete and cancel removes the chat and wins before notification");
+}
 
 static void CheckAttachments(string root)
 {

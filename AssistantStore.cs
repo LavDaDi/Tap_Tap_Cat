@@ -15,7 +15,8 @@ internal sealed record JobFile(string Name, string Path);
 internal sealed record ToolCall(string Id, string Name, string Arguments);
 internal sealed record ChatTurn(string Role, string Text, ToolCall[]? Calls = null, string? CallId = null,
     JsonElement[]? OpenAIItems = null);
-internal sealed record Reminder(string Id, string Title, DateTimeOffset Due);
+internal sealed record Reminder(string Id, string Title, DateTimeOffset Due, string? JobId);
+internal enum ReminderCancellation { Cancelled, AlreadyNotified, NotActive }
 
 internal sealed class AssistantJob
 {
@@ -31,6 +32,7 @@ internal sealed class AssistantJob
     public ToolCall? Pending { get; set; }
     public string? ApprovalConnection { get; set; }
     public bool ExternalInProgress { get; set; }
+    public bool ChoosingReminder { get; set; }
 }
 
 internal sealed class AssistantStore : IDisposable
@@ -55,11 +57,37 @@ internal sealed class AssistantStore : IDisposable
         using var schema = connection.CreateCommand();
         schema.CommandText = """
             CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, created INTEGER NOT NULL, data TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS reminders (id TEXT PRIMARY KEY, title TEXT NOT NULL, due INTEGER NOT NULL, notified INTEGER NOT NULL DEFAULT 0);
-            CREATE INDEX IF NOT EXISTS reminders_due ON reminders (notified, due);
+            CREATE TABLE IF NOT EXISTS reminders (id TEXT PRIMARY KEY, title TEXT NOT NULL, due INTEGER NOT NULL, notified INTEGER NOT NULL DEFAULT 0,
+                job_id TEXT, cancelled INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS preferences (name TEXT PRIMARY KEY, value TEXT NOT NULL);
             """;
         schema.ExecuteNonQuery();
+        MigrateReminders();
+    }
+
+    private void MigrateReminders()
+    {
+        using var transaction = connection.BeginTransaction();
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT EXISTS(SELECT 1 FROM pragma_table_info('reminders') WHERE name='job_id')";
+        if ((long)command.ExecuteScalar()! == 0)
+        {
+            command.CommandText = """
+                ALTER TABLE reminders ADD COLUMN job_id TEXT;
+                ALTER TABLE reminders ADD COLUMN cancelled INTEGER NOT NULL DEFAULT 0;
+                UPDATE reminders SET job_id = substr(id, 1, 32)
+                    WHERE substr(id, 33, 1) = '-' AND EXISTS
+                        (SELECT 1 FROM jobs WHERE jobs.id = substr(reminders.id, 1, 32));
+                """;
+            command.ExecuteNonQuery();
+        }
+        command.CommandText = """
+            CREATE INDEX IF NOT EXISTS reminders_active_due ON reminders (notified, cancelled, due);
+            CREATE INDEX IF NOT EXISTS reminders_job ON reminders (job_id, notified, cancelled);
+            """;
+        command.ExecuteNonQuery();
+        transaction.Commit();
     }
 
     internal List<AssistantJob> LoadJobs()
@@ -84,30 +112,93 @@ internal sealed class AssistantStore : IDisposable
         command.ExecuteNonQuery();
     }
 
-    internal void AddReminder(Reminder reminder)
+    internal bool AddReminder(Reminder reminder)
     {
         using var command = connection.CreateCommand();
-        command.CommandText = "INSERT OR IGNORE INTO reminders (id,title,due) VALUES ($id,$title,$due)";
+        command.CommandText = "INSERT OR IGNORE INTO reminders (id,title,due,job_id) VALUES ($id,$title,$due,$job)";
         command.Parameters.AddWithValue("$id", reminder.Id);
         command.Parameters.AddWithValue("$title", reminder.Title);
         command.Parameters.AddWithValue("$due", reminder.Due.ToUnixTimeMilliseconds());
+        command.Parameters.AddWithValue("$job", (object?)reminder.JobId ?? DBNull.Value);
+        if (command.ExecuteNonQuery() != 0)
+            return true;
+        command.CommandText = "SELECT EXISTS(SELECT 1 FROM reminders WHERE id=$id AND notified=0 AND cancelled=0)";
+        return (long)command.ExecuteScalar()! != 0;
+    }
+
+    internal List<Reminder> ActiveReminders(string? jobId = null)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT id,title,due,job_id FROM reminders WHERE notified=0 AND cancelled=0";
+        if (jobId is not null)
+        {
+            command.CommandText += " AND job_id=$job";
+            command.Parameters.AddWithValue("$job", jobId);
+        }
+        command.CommandText += " ORDER BY due,id";
+        using var reader = command.ExecuteReader();
+        var reminders = new List<Reminder>();
+        while (reader.Read())
+            reminders.Add(new(reader.GetString(0), reader.GetString(1),
+                DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(2)), reader.IsDBNull(3) ? null : reader.GetString(3)));
+        return reminders;
+    }
+
+    internal ReminderCancellation CancelReminder(string id)
+    {
+        using var transaction = connection.BeginTransaction();
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.Parameters.AddWithValue("$id", id);
+        command.CommandText = "UPDATE reminders SET cancelled=1 WHERE id=$id AND notified=0 AND cancelled=0";
+        var result = ReminderCancellation.Cancelled;
+        if (command.ExecuteNonQuery() == 0)
+        {
+            command.CommandText = "SELECT notified FROM reminders WHERE id=$id";
+            result = command.ExecuteScalar() is 1L ? ReminderCancellation.AlreadyNotified : ReminderCancellation.NotActive;
+        }
+        transaction.Commit();
+        return result;
+    }
+
+    internal bool DeleteJob(string id, bool cancelReminders)
+    {
+        using var transaction = connection.BeginTransaction();
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.Parameters.AddWithValue("$id", id);
+        command.CommandText = "DELETE FROM jobs WHERE id=$id";
+        if (command.ExecuteNonQuery() == 0)
+            return false;
+        command.Parameters.AddWithValue("$cancel", cancelReminders);
+        command.CommandText = """
+            UPDATE reminders
+                SET job_id=NULL, cancelled=CASE WHEN $cancel=1 AND notified=0 THEN 1 ELSE cancelled END
+                WHERE job_id=$id
+            """;
         command.ExecuteNonQuery();
+        transaction.Commit();
+        return true;
     }
 
     internal List<string> TakeDue(DateTimeOffset now)
     {
-        using var transaction = connection.BeginTransaction(deferred: true);
         using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = "SELECT title FROM reminders WHERE notified=0 AND due <= $now ORDER BY due";
         command.Parameters.AddWithValue("$now", now.ToUnixTimeMilliseconds());
+        command.CommandText = "SELECT EXISTS(SELECT 1 FROM reminders WHERE notified=0 AND cancelled=0 AND due <= $now)";
+        if ((long)command.ExecuteScalar()! == 0)
+            return [];
+
+        using var transaction = connection.BeginTransaction();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT title FROM reminders WHERE notified=0 AND cancelled=0 AND due <= $now ORDER BY due,id";
         var titles = new List<string>();
         using (var reader = command.ExecuteReader())
             while (reader.Read())
                 titles.Add(reader.GetString(0));
         if (titles.Count > 0)
         {
-            command.CommandText = "UPDATE reminders SET notified=1 WHERE notified=0 AND due <= $now";
+            command.CommandText = "UPDATE reminders SET notified=1 WHERE notified=0 AND cancelled=0 AND due <= $now";
             command.ExecuteNonQuery();
         }
         transaction.Commit();
