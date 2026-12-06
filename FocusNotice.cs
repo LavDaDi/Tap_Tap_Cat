@@ -9,7 +9,7 @@ internal sealed class FocusNotice : Window
 {
     internal nint Handle { get; }
 
-    internal FocusNotice()
+    internal FocusNotice(string? message = null)
     {
         Title = "Tap Tap Cat";
         Width = 198;
@@ -30,9 +30,10 @@ internal sealed class FocusNotice : Window
             Padding = new Thickness(13, 9, 13, 9),
             Child = new TextBlock
             {
-                Text = "Время фокуса вышло",
+                Text = message ?? "Время фокуса вышло",
                 Foreground = new SolidColorBrush(Color.FromRgb(80, 64, 73)),
                 FontSize = 14,
+                TextWrapping = TextWrapping.Wrap,
                 TextAlignment = TextAlignment.Center
             }
         };

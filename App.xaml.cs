@@ -26,6 +26,7 @@ public partial class App : Application
     private FocusNotice? notice;
     private long noticeShown;
     private bool quiet;
+    private AssistantHost? assistant;
 
     private bool CanPlayMeow => settings.MeowSound && !quiet && focus.Status != FocusStatus.Running;
 
@@ -59,6 +60,14 @@ public partial class App : Application
 
             menu = CreateTrayMenu();
             tray = new Forms.NotifyIcon { Icon = icon, Text = "Tap Tap Cat", ContextMenuStrip = menu, Visible = true };
+            try
+            {
+                assistant = new AssistantHost(cat, ShowReminder);
+            }
+            catch (Exception error)
+            {
+                tray.ShowBalloonTip(6000, "Tap Tap Cat", $"Помощник недоступен: {error.Message}", Forms.ToolTipIcon.Warning);
+            }
 
             meowTimer = new DispatcherTimer();
             meowTimer.Tick += (_, _) => PlayScheduledMeow();
@@ -168,7 +177,13 @@ public partial class App : Application
             if (trayMenu.Visible)
                 RefreshFocusMenu();
         };
-        trayMenu.Items.AddRange([show, new Forms.ToolStripMenuItem("Настройки", null, (_, _) => OpenSettings()),
+        trayMenu.Items.AddRange([new Forms.ToolStripMenuItem(AssistantWindow.L("Открыть помощника", "Open assistant"), null, (_, _) =>
+            {
+                if (assistant is not null)
+                    assistant.Open();
+                else
+                    MessageBox.Show(AssistantWindow.L("Хранилище помощника недоступно.", "The assistant database is unavailable."), "Tap Tap Cat");
+            }), show, new Forms.ToolStripMenuItem("Настройки", null, (_, _) => OpenSettings()),
             quietMode, focusMenu, counter, new Forms.ToolStripSeparator(),
             new Forms.ToolStripMenuItem("Выйти", null, (_, _) => Shutdown())]);
         return trayMenu;
@@ -223,13 +238,24 @@ public partial class App : Application
             focusTimer!.Stop();
     }
 
-    private void ShowNotice()
+    private void ShowReminder(string text)
+    {
+        if (cat!.IsVisible && notice is null)
+        {
+            ShowNotice(text.Length > 250 ? text[..247] + "…" : text);
+            focusTimer!.Start();
+        }
+        else
+            tray!.ShowBalloonTip(8000, "Tap Tap Cat", text, Forms.ToolTipIcon.Info);
+    }
+
+    private void ShowNotice(string? message = null)
     {
         if (!cat!.IsVisible)
             return;
 
         DismissNotice();
-        notice = new FocusNotice();
+        notice = new FocusNotice(message);
         desktop!.PlaceNotice(notice.Handle);
         notice.Show();
         desktop.PlaceNotice(notice.Handle);
@@ -266,6 +292,7 @@ public partial class App : Application
     {
         meowTimer?.Stop();
         focusTimer?.Stop();
+        assistant?.Dispose();
         desktop?.Dispose();
         tray?.Dispose();
         menu?.Dispose();
