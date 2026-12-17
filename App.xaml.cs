@@ -172,11 +172,21 @@ public partial class App : Application
         }
 
         var counter = new Forms.ToolStripMenuItem { Enabled = false };
+        var pauseAssistant = new Forms.ToolStripMenuItem { Enabled = false };
+        pauseAssistant.Click += (_, _) =>
+        {
+            try { assistant?.TogglePause(); }
+            catch (Exception error) { tray!.ShowBalloonTip(5000, "Tap Tap Cat", error.Message, Forms.ToolTipIcon.Warning); }
+        };
         trayMenu.Opening += (_, _) =>
         {
             heading.Text = settings.DisplayName;
             show.Text = cat!.IsVisible ? "Скрыть питомца" : "Показать питомца";
             counter.Text = $"Ударов за запуск: {desktop!.TapCount:N0}";
+            pauseAssistant.Enabled = assistant is not null;
+            pauseAssistant.Text = assistant?.IsPaused == true
+                ? AssistantWindow.L("Возобновить помощника", "Resume assistant")
+                : AssistantWindow.L("Остановить помощника", "Stop assistant");
             RefreshFocusMenu();
         };
         focusMenu.DropDownOpening += (_, _) => RefreshFocusMenu();
@@ -191,7 +201,7 @@ public partial class App : Application
             null, (_, _) => OpenAssistant(compact: true)) { Font = trayHeadingFont };
         trayMenu.Items.AddRange([heading, counter, new Forms.ToolStripSeparator(), fullChat, miniChat,
             new Forms.ToolStripMenuItem("Настройки", null, (_, _) => OpenSettings()), show,
-            new Forms.ToolStripSeparator(), quietMode, focusMenu, new Forms.ToolStripSeparator(),
+            new Forms.ToolStripSeparator(), pauseAssistant, quietMode, focusMenu, new Forms.ToolStripSeparator(),
             new Forms.ToolStripMenuItem("Выйти", null, (_, _) => Shutdown())]);
         return trayMenu;
     }

@@ -63,6 +63,7 @@ public partial class AssistantWindow : Window
         PromptHint.Text = L("Напиши питомцу…", "Message your pet…");
         EmptyHeading.Text = L("Чем помочь?", "How can I help?");
         TimerExample.Content = L("Поставь таймер на 30 минут", "Set a timer for 30 minutes");
+        ConnectModelButton.Content = L("Настроить модель", "Set up a model");
         PetHeading.Text = petName;
         SendButton.Content = L("Отправить", "Send");
         AttachButton.Content = L("Приложить файлы", "Attach files");
@@ -90,9 +91,21 @@ public partial class AssistantWindow : Window
             }
         };
         Refresh();
+        if (models.IsPaused)
+            RefreshPauseState();
     }
 
-    private ModelOptions Options => store.ReadSetting("model", new ModelOptions(), secret: true);
+    private ModelOptions Options => models.IsPaused ? new() : store.ReadSetting("model", new ModelOptions(), secret: true);
+
+    internal void RefreshPauseState()
+    {
+        if (models.IsPaused)
+            active?.Cancel();
+        setup?.RefreshPauseState();
+        SetVoiceState(models.IsPaused ? L("Помощник на паузе. Таймеры и напоминания доступны.",
+            "The assistant is paused. Timers and reminders are available.") : "");
+        Refresh();
+    }
 
     internal void Present()
     {
@@ -288,6 +301,8 @@ public partial class AssistantWindow : Window
         if (shownApproval is not null)
             ApprovalText.Text = AssistantRunner.Review(shownApproval);
         bool busy = active is not null;
+        var options = Options;
+        ConnectModelButton.Visibility = !models.IsPaused && options.Kind == ModelKind.None ? Visibility.Visible : Visibility.Collapsed;
         DeleteChatButton.IsEnabled = CanDeleteChat;
         DeleteChatButton.Visibility = selected is null ? Visibility.Collapsed : Visibility.Visible;
         RefreshDeletePanel();
@@ -297,15 +312,16 @@ public partial class AssistantWindow : Window
         ClearButton.Visibility = attachments.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         SendButton.IsEnabled = !busy && selected?.Status != JobStatus.Uncertain;
         SetupButton.IsEnabled = !busy;
-        ApproveButton.IsEnabled = DeclineButton.IsEnabled = !busy;
-        ResumeButton.Visibility = !busy && selected?.Status is JobStatus.Failed or JobStatus.Stopped or JobStatus.Uncertain
+        ApproveButton.IsEnabled = !busy && !models.IsPaused;
+        DeclineButton.IsEnabled = !busy;
+        ResumeButton.Visibility = !busy && !models.IsPaused && selected?.Status is JobStatus.Failed or JobStatus.Stopped or JobStatus.Uncertain
             ? Visibility.Visible : Visibility.Collapsed;
         if (selected?.Status == JobStatus.Uncertain)
             ResumeButton.Content = L("Проверил результат", "I checked the result");
         else
             ResumeButton.Content = L("Продолжить", "Resume");
         AttachmentNames.Text = string.Join(" · ", attachments.Select(Path.GetFileName));
-        DataNotice.Text = Options.Kind == ModelKind.OpenAI
+        DataNotice.Text = options.Kind == ModelKind.OpenAI
             ? L("OpenAI получит сообщения, текст прочитанных вложений и результаты инструментов этого поручения.",
                 "OpenAI receives the messages, extracted attachment text, and tool results for this task.")
             : "";
@@ -504,7 +520,7 @@ public partial class AssistantWindow : Window
 
     private async void Approve(object sender, RoutedEventArgs e)
     {
-        if (selected is { } job && shownApproval is { } approval && active is null)
+        if (selected is { } job && shownApproval is { } approval && active is null && !models.IsPaused)
         {
             var options = Options;
             if (AllowCloud(job, options))
@@ -522,7 +538,7 @@ public partial class AssistantWindow : Window
     }
     private async void Resume(object sender, RoutedEventArgs e)
     {
-        if (selected is not { } job || active is not null)
+        if (selected is not { } job || active is not null || models.IsPaused)
             return;
         if (job.Status == JobStatus.Uncertain)
         {

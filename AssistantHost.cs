@@ -21,7 +21,7 @@ internal sealed class AssistantHost : IDisposable
     private readonly CancellationTokenSource life = new();
     private AssistantWindow? window;
     private PetSettings appearance;
-    private bool recording;
+    private CancellationTokenSource? recording;
     private string? hotkeyError;
 
     internal AssistantHost(CatWindow cat, Action<string> notify, Action<nint> placeChat, PetSettings appearance)
@@ -30,7 +30,7 @@ internal sealed class AssistantHost : IDisposable
         this.placeChat = placeChat;
         this.appearance = appearance;
         store = AssistantStore.ForCurrentUser();
-        models = new AssistantModels(http);
+        models = new AssistantModels(http) { IsPaused = store.ReadSetting("assistantPaused", false) };
         google = new AssistantGoogle(http, store);
         voice = new AssistantVoice(store.Root);
         runner = new AssistantRunner(store, models, google, TimeProvider.System, TimeZoneInfo.Local);
@@ -62,6 +62,18 @@ internal sealed class AssistantHost : IDisposable
 
     internal void OpenCompact() => GetWindow().PresentCompact(placeChat);
 
+    internal bool IsPaused => models.IsPaused;
+
+    internal void TogglePause()
+    {
+        bool paused = !models.IsPaused;
+        models.IsPaused = paused;
+        if (paused)
+            recording?.Cancel();
+        window?.RefreshPauseState();
+        store.WriteSetting("assistantPaused", paused);
+    }
+
     internal void SetAppearance(PetSettings value)
     {
         appearance = value;
@@ -80,17 +92,18 @@ internal sealed class AssistantHost : IDisposable
 
     private async void Dictate(int key)
     {
-        if (recording)
+        if (recording is not null || IsPaused)
             return;
         if (window is not { IsVisible: true, IsCompact: true })
             Open();
-        recording = true;
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(life.Token);
+        recording = cancellation;
         try
         {
             window!.SetVoiceState(AssistantWindow.L("Слушаю…", "Listening…"));
             string text = await voice.RecordAsync(() => AssistantHotkeys.IsHeld(key),
-                () => window.SetVoiceState(AssistantWindow.L("Расшифровываю…", "Transcribing…")), life.Token);
-            if (!life.IsCancellationRequested)
+                () => window.SetVoiceState(AssistantWindow.L("Расшифровываю…", "Transcribing…")), cancellation.Token);
+            if (!cancellation.IsCancellationRequested)
             {
                 window.AddDictation(text);
                 window.SetVoiceState(text.Length == 0 ? AssistantWindow.L("Речь не распознана.", "No speech detected.") : "");
@@ -98,10 +111,10 @@ internal sealed class AssistantHost : IDisposable
         }
         catch (Exception error)
         {
-            if (!life.IsCancellationRequested)
+            if (!cancellation.IsCancellationRequested)
                 window!.SetVoiceState(error.Message);
         }
-        finally { recording = false; }
+        finally { recording = null; }
     }
 
     public void Dispose()

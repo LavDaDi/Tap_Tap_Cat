@@ -105,6 +105,27 @@ internal static class UiSmoke
                     SaveImage(notice, (int)notice.ActualWidth, (int)notice.ActualHeight, "pet-notice-smoke.png");
                     notice.Close();
 
+                    using var setupHttp = new HttpClient(new LocalSetupApi());
+                    var setupModels = new AssistantModels(setupHttp, () => 12UL * (ulong)OllamaLocal.GiB);
+                    var setup = new AssistantSetup(store, setupModels, google, new AssistantVoice(root), hotkeys) { Owner = window };
+                    setup.Show();
+                    var provider = (ComboBox)setup.FindName("Provider");
+                    provider.SelectedIndex = (int)ModelKind.OpenAI;
+                    if (((FrameworkElement)setup.FindName("CloudPanel")).Visibility != Visibility.Visible ||
+                        ((TextBox)setup.FindName("ModelName")).Text != AssistantModels.DefaultOpenAIModel)
+                        throw new InvalidOperationException("The OpenAI wizard must offer a default model and key entry.");
+                    provider.SelectedIndex = (int)ModelKind.Ollama;
+                    var local = (ComboBox)setup.FindName("InstalledModels");
+                    if (local.SelectedItem is not LocalModel { Name: "test-model" })
+                        throw new InvalidOperationException("The local wizard did not automatically select a suitable model.");
+                    setup.UpdateLayout();
+                    SaveImage(setup, (int)setup.ActualWidth, (int)setup.ActualHeight, "pet-model-setup-smoke.png");
+                    Click(setup, "SaveModelButton");
+                    if (store.ReadSetting("model", new ModelOptions(), secret: true) is not { Kind: ModelKind.Ollama, Model: "test-model" })
+                        throw new InvalidOperationException("The local wizard did not save the checked model.");
+                    setup.Close();
+                    Console.WriteLine("PASS WPF OpenAI defaults and automatic Ollama model selection and connection");
+
                     window.UpdateLayout();
                     SaveImage(window, (int)window.ActualWidth, (int)window.ActualHeight, "assistant-smoke-window.png");
                     window.Exit();

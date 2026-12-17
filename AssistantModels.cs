@@ -1,12 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using static TapTapCat.AssistantWindow;
 
 namespace TapTapCat;
 
@@ -51,8 +53,31 @@ internal interface IAssistantModel
         IReadOnlyList<ModelTool> tools, CancellationToken cancellation);
 }
 
-internal sealed class AssistantModels(HttpClient http) : IAssistantModel
+internal sealed class AssistantModels(HttpClient http, Func<ulong>? availableMemory = null) : IAssistantModel
 {
+    internal const string DefaultOpenAIModel = "gpt-5-mini";
+    internal OllamaLocal Local { get; } = new(http, availableMemory);
+    internal bool IsPaused { get; set; }
+    private readonly SemaphoreSlim localWork = new(1, 1);
+
+    internal async Task DownloadLocalAsync(LocalModel model, IProgress<ModelDownloadProgress> progress, CancellationToken cancellation)
+    {
+        await localWork.WaitAsync(cancellation);
+        try
+        {
+            RequireRunning();
+            await Local.DownloadAsync(model, progress, cancellation);
+        }
+        finally { localWork.Release(); }
+    }
+
+    private void RequireRunning()
+    {
+        if (IsPaused)
+            throw new InvalidOperationException(L("Помощник на паузе. Возобнови его через меню в трее.",
+                "The assistant is paused. Resume it from the tray menu."));
+    }
+
     internal async Task CheckAsync(ModelOptions options, CancellationToken cancellation)
     {
         if (options.Kind == ModelKind.None)
@@ -62,15 +87,40 @@ internal sealed class AssistantModels(HttpClient http) : IAssistantModel
         var probe = ModelTool.Create("connection_probe", "Проверка вызова инструментов.", ("value", "string"));
         var result = await NextAsync(options, "Call connection_probe with value ok.", [new("user", "Run the connection probe using the tool.")],
             [probe], cancellation);
-        if (result.Calls?.Any(call => call.Name == probe.Name) != true)
+        var call = result.Calls?.FirstOrDefault(call => call.Name == probe.Name);
+        if (call is null)
             throw new InvalidOperationException("Модель ответила, но не выполнила проверочный вызов инструмента.");
+        using var args = JsonDocument.Parse(call.Arguments);
+        probe.Validate(args.RootElement);
     }
 
     public async Task<ChatTurn> NextAsync(ModelOptions options, string instructions, IReadOnlyList<ChatTurn> turns,
         IReadOnlyList<ModelTool> tools, CancellationToken cancellation)
     {
+        RequireRunning();
         if (options.Kind == ModelKind.Ollama)
-            return await OllamaAsync(options, instructions, turns, tools, cancellation);
+        {
+            await localWork.WaitAsync(cancellation);
+            try
+            {
+                RequireRunning();
+                var installed = await Local.FindAsync(cancellation) ?? throw new InvalidOperationException(
+                    L("Ollama недоступна. Запусти её или открой мастер в «Подключениях».", "Ollama is unavailable. Start it or open the setup wizard."));
+                var model = OllamaLocal.FindModel(installed, options.Model) ?? throw new InvalidOperationException(
+                    L("Локальная модель не найдена. Открой мастер в «Подключениях».", "Local model missing. Open the setup wizard."));
+                Local.RequireMemory(model);
+                if (!await Local.SupportsToolsAsync(model.Name, cancellation))
+                    throw new InvalidOperationException(L("Выбери в мастере локальную модель с поддержкой действий.",
+                        "Use the setup wizard to select a local model that supports actions."));
+                try { return await OllamaAsync(options with { Model = model.Name }, instructions, turns, tools, cancellation); }
+                catch (Exception error) when (error is OperationCanceledException or HttpRequestException)
+                {
+                    await Local.ReleaseAsync(model.Name);
+                    throw;
+                }
+            }
+            finally { localWork.Release(); }
+        }
         if (options.Kind == ModelKind.OpenAI)
             return await OpenAIAsync(options, instructions, turns, tools, cancellation);
         throw new InvalidOperationException("Подключи OpenAI или Ollama в настройках помощника.");
@@ -137,11 +187,14 @@ internal sealed class AssistantModels(HttpClient http) : IAssistantModel
             else
                 messages.Add(new { role = turn.Role, content = turn.Text });
         }
-        using var request = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1:11434/api/chat")
+        using var request = new HttpRequestMessage(HttpMethod.Post, OllamaLocal.Address + "/api/chat")
         {
             Content = JsonContent.Create(new
             {
                 model = options.Model, messages, stream = false, keep_alive = 0,
+                think = options.Model.StartsWith("qwen3:", StringComparison.OrdinalIgnoreCase) ? (bool?)false : null,
+                options = new { num_ctx = 4096, num_predict = 768, num_batch = 128, num_gpu = 0,
+                    num_thread = Math.Clamp(Environment.ProcessorCount / 2, 1, 6) },
                 tools = tools.Select(tool => new { type = "function", function = new { name = tool.Name, description = tool.Description, parameters = tool.Parameters } })
             })
         };
@@ -160,9 +213,24 @@ internal sealed class AssistantModels(HttpClient http) : IAssistantModel
 
     private async Task<JsonDocument> SendAsync(HttpRequestMessage request, CancellationToken cancellation)
     {
-        using var response = await http.SendAsync(request, cancellation);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        deadline.CancelAfter(TimeSpan.FromMinutes(2));
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
         if (!response.IsSuccessStatusCode)
-            throw new InvalidOperationException($"Модель вернула HTTP {(int)response.StatusCode}. Проверь модель, ключ и доступность сервиса.");
-        return await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellation), cancellationToken: cancellation);
+        {
+            string message = response.StatusCode switch
+            {
+                HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden when request.RequestUri?.Host == "api.openai.com" =>
+                    L("OpenAI не принял ключ. Проверь его и права проекта.", "OpenAI rejected the key. Check the key and project permissions."),
+                HttpStatusCode.TooManyRequests when request.RequestUri?.Host == "api.openai.com" =>
+                    L("OpenAI ограничил запрос. Проверь баланс API или повтори позже.", "OpenAI limited this request. Check API billing or try again later."),
+                HttpStatusCode.NotFound => L("Модель недоступна. Выбери модель в «Подключениях».", "Model unavailable. Choose a model in Connections."),
+                _ => L($"Модель недоступна (HTTP {(int)response.StatusCode}). Повтори запрос или открой «Подключения».",
+                    $"Model unavailable (HTTP {(int)response.StatusCode}). Try again or open Connections.")
+            };
+            throw new InvalidOperationException(message);
+        }
+        await using var stream = await response.Content.ReadAsStreamAsync(deadline.Token);
+        return await JsonDocument.ParseAsync(stream, cancellationToken: deadline.Token);
     }
 }

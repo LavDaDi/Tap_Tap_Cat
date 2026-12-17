@@ -7,6 +7,23 @@ namespace TapTapCat;
 
 internal static class Native
 {
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MemoryStatus
+    {
+        internal uint Length, Usage;
+        internal ulong TotalPhysical, AvailablePhysical, TotalPageFile, AvailablePageFile;
+        internal ulong TotalVirtual, AvailableVirtual, AvailableExtendedVirtual;
+    }
+
+    [DllImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GlobalMemoryStatusEx(ref MemoryStatus status);
+
+    internal static ulong AvailablePhysicalMemory()
+    {
+        var status = new MemoryStatus { Length = (uint)Marshal.SizeOf<MemoryStatus>() };
+        return GlobalMemoryStatusEx(ref status) ? status.AvailablePhysical : 0;
+    }
     internal const uint ForegroundEvent = 0x0003;
     internal const uint DestroyEvent = 0x8001;
 

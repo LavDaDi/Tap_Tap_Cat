@@ -59,6 +59,7 @@
                 </DockPanel>
                 <TextBlock x:Name="VoiceState" Foreground="#793B5A" Margin="0,0,0,8"
                            TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                <Button x:Name="ConnectModelButton" Click="OpenSetup" HorizontalAlignment="Left" Margin="0,0,0,6" />
             </StackPanel>
             <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
                 <TextBlock x:Name="AttachmentNames" TextWrapping="Wrap" Foreground="#685461" Margin="0,0,0,4" />
