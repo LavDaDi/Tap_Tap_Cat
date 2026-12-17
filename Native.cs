@@ -86,6 +86,35 @@ internal static class Native
             SetWindowPos(handle, 0, x, y, 0, 0, 0x0015); // SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
     }
 
+    internal static void AnchorChat(nint handle, RectPixels area, int petTop, ScreenEdge edge)
+    {
+        if (!GetWindowRect(handle, out var bounds))
+            return;
+
+        const int gap = 8;
+        int width = Math.Min(bounds.Right - bounds.Left, area.Right - area.Left);
+        int height = Math.Min(bounds.Bottom - bounds.Top, area.Bottom - area.Top);
+        int x = edge == ScreenEdge.Left ? area.Left : area.Right - width;
+        int y = area.Top;
+        if (petTop - gap - height >= area.Top)
+            y = Math.Min(petTop - gap, area.Bottom) - height;
+        else if (petTop + gap + height <= area.Bottom)
+            y = Math.Max(petTop + gap, area.Top);
+        SetWindowPos(handle, 0, x, y, width, height, 0x0014); // SWP_NOZORDER | SWP_NOACTIVATE
+    }
+
+    internal static void CenterAssistant(nint handle)
+    {
+        if (!TryGetWorkArea(MonitorFromWindow(handle, 2), out var area) || !GetWindowRect(handle, out var bounds))
+            return;
+
+        int width = Math.Min(bounds.Right - bounds.Left, area.Right - area.Left);
+        int height = Math.Min(bounds.Bottom - bounds.Top, area.Bottom - area.Top);
+        int x = area.Left + (area.Right - area.Left - width) / 2;
+        int y = area.Top + (area.Bottom - area.Top - height) / 2;
+        SetWindowPos(handle, 0, x, y, width, height, 0x0014);
+    }
+
     internal static bool HasBeenIdleFor(TimeSpan limit)
     {
         var info = new LastInputInfo { Size = (uint)Marshal.SizeOf<LastInputInfo>() };

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Media;
 using System.Threading;
@@ -16,6 +17,8 @@ public partial class App : Application
     private Forms.NotifyIcon? tray;
     private Forms.ContextMenuStrip? menu;
     private Icon? icon;
+    private Font? trayFont;
+    private Font? trayHeadingFont;
     private SoundPlayer? meow;
     private DispatcherTimer? meowTimer;
     private DispatcherTimer? focusTimer;
@@ -24,6 +27,7 @@ public partial class App : Application
     private SettingsWindow? settingsWindow;
     private readonly FocusSession focus = new(TimeProvider.System);
     private FocusNotice? notice;
+    private readonly Queue<string?> pendingNotices = new();
     private long noticeShown;
     private bool quiet;
     private AssistantHost? assistant;
@@ -62,7 +66,7 @@ public partial class App : Application
             tray = new Forms.NotifyIcon { Icon = icon, Text = TrayTitle, ContextMenuStrip = menu, Visible = true };
             try
             {
-                assistant = new AssistantHost(cat, ShowReminder, settings.DisplayName);
+                assistant = new AssistantHost(cat, ShowReminder, desktop.PlaceChat, settings);
             }
             catch (Exception error)
             {
@@ -83,7 +87,10 @@ public partial class App : Application
 
     private Forms.ContextMenuStrip CreateTrayMenu()
     {
-        var trayMenu = new Forms.ContextMenuStrip();
+        trayFont = new Font("Segoe UI", 10);
+        trayHeadingFont = new Font(trayFont, System.Drawing.FontStyle.Bold);
+        var trayMenu = new Forms.ContextMenuStrip { Renderer = new PetTrayRenderer(), Font = trayFont };
+        var heading = new Forms.ToolStripMenuItem { Enabled = false, Font = trayHeadingFont };
         var show = new Forms.ToolStripMenuItem("Скрыть питомца", null, (_, _) =>
         {
             if (cat!.IsVisible)
@@ -167,6 +174,7 @@ public partial class App : Application
         var counter = new Forms.ToolStripMenuItem { Enabled = false };
         trayMenu.Opening += (_, _) =>
         {
+            heading.Text = settings.DisplayName;
             show.Text = cat!.IsVisible ? "Скрыть питомца" : "Показать питомца";
             counter.Text = $"Ударов за запуск: {desktop!.TapCount:N0}";
             RefreshFocusMenu();
@@ -177,16 +185,25 @@ public partial class App : Application
             if (trayMenu.Visible)
                 RefreshFocusMenu();
         };
-        trayMenu.Items.AddRange([new Forms.ToolStripMenuItem(AssistantWindow.L("Открыть помощника", "Open assistant"), null, (_, _) =>
-            {
-                if (assistant is not null)
-                    assistant.Open();
-                else
-                    MessageBox.Show(AssistantWindow.L("Хранилище помощника недоступно.", "The assistant database is unavailable."), "Tap Tap Cat");
-            }), show, new Forms.ToolStripMenuItem("Настройки", null, (_, _) => OpenSettings()),
-            quietMode, focusMenu, counter, new Forms.ToolStripSeparator(),
+        var fullChat = new Forms.ToolStripMenuItem(AssistantWindow.L("Открыть помощника", "Open assistant"),
+            null, (_, _) => OpenAssistant(compact: false));
+        var miniChat = new Forms.ToolStripMenuItem(AssistantWindow.L("Мини-чат", "Mini chat"),
+            null, (_, _) => OpenAssistant(compact: true)) { Font = trayHeadingFont };
+        trayMenu.Items.AddRange([heading, counter, new Forms.ToolStripSeparator(), fullChat, miniChat,
+            new Forms.ToolStripMenuItem("Настройки", null, (_, _) => OpenSettings()), show,
+            new Forms.ToolStripSeparator(), quietMode, focusMenu, new Forms.ToolStripSeparator(),
             new Forms.ToolStripMenuItem("Выйти", null, (_, _) => Shutdown())]);
         return trayMenu;
+    }
+
+    private void OpenAssistant(bool compact)
+    {
+        if (assistant is null)
+            MessageBox.Show(AssistantWindow.L("Хранилище помощника недоступно.", "The assistant database is unavailable."), "Tap Tap Cat");
+        else if (compact)
+            assistant.OpenCompact();
+        else
+            assistant.Open();
     }
 
     private void OpenSettings()
@@ -209,7 +226,7 @@ public partial class App : Application
         cat!.ApplyAppearance(value);
         desktop!.ApplySettings(value);
         tray!.Text = TrayTitle;
-        assistant?.SetPetName(value.DisplayName);
+        assistant?.SetAppearance(value);
         if (!CanPlayMeow)
             meow!.Stop();
         if (!value.MeowAnimation)
@@ -238,28 +255,29 @@ public partial class App : Application
             else
                 desktop!.PlaceNotice(notice.Handle);
         }
-        if (focus.Status != FocusStatus.Running && notice is null)
+        if (notice is null && pendingNotices.TryDequeue(out var nextNotice))
+            ShowNotice(nextNotice);
+        if (focus.Status != FocusStatus.Running && notice is null && pendingNotices.Count == 0)
             focusTimer!.Stop();
     }
 
     private void ShowReminder(string text)
     {
-        if (cat!.IsVisible && notice is null)
-        {
-            ShowNotice(text.Length > 250 ? text[..247] + "…" : text);
-            focusTimer!.Start();
-        }
-        else
-            tray!.ShowBalloonTip(8000, "Tap Tap Cat", text, Forms.ToolTipIcon.Info);
+        ShowNotice(text.Length > 250 ? text[..247] + "…" : text);
+        focusTimer!.Start();
     }
 
     private void ShowNotice(string? message = null)
     {
-        if (!cat!.IsVisible)
+        if (message is null && !cat!.IsVisible)
             return;
 
-        DismissNotice();
-        notice = new FocusNotice(message);
+        if (notice is not null)
+        {
+            pendingNotices.Enqueue(message);
+            return;
+        }
+        notice = new FocusNotice(settings, message);
         desktop!.PlaceNotice(notice.Handle);
         notice.Show();
         desktop.PlaceNotice(notice.Handle);
@@ -300,6 +318,8 @@ public partial class App : Application
         desktop?.Dispose();
         tray?.Dispose();
         menu?.Dispose();
+        trayHeadingFont?.Dispose();
+        trayFont?.Dispose();
         icon?.Dispose();
         if (meow is not null)
         {

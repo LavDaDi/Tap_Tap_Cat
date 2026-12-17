@@ -117,12 +117,22 @@ internal sealed class DesktopPresence : IDisposable
 
     internal void PlaceNotice(nint notice)
     {
-        if (!TryGetWorkArea(out var area) || !Native.GetWindowRect(handle, out var catBounds))
+        if (!TryGetWorkArea(out var area))
             return;
 
-        area.Bottom = Math.Max(area.Top, catBounds.Top - 6);
+        if (cat.IsVisible && Native.GetWindowRect(handle, out var catBounds))
+            area.Bottom = Math.Max(area.Top, catBounds.Top - 8);
         Native.AnchorToCorner(notice, area, settings.Edge);
         Native.AnchorToCorner(notice, area, settings.Edge);
+    }
+
+    internal void PlaceChat(nint chat)
+    {
+        if (TryGetWorkArea(out var area) && Native.GetWindowRect(handle, out var petBounds))
+        {
+            Native.AnchorChat(chat, area, petBounds.Top, settings.Edge);
+            Native.AnchorChat(chat, area, petBounds.Top, settings.Edge);
+        }
     }
 
     private bool TryGetWorkArea(out Native.RectPixels area)

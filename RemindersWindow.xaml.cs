@@ -13,11 +13,14 @@ public partial class RemindersWindow : Window
     private readonly DispatcherTimer refreshTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private string? feedback;
 
-    internal RemindersWindow(AssistantStore store)
+    internal RemindersWindow(AssistantStore store, PetSettings appearance)
     {
         this.store = store;
         InitializeComponent();
         Title = L("Напоминания и таймеры", "Reminders and timers");
+        Heading.Text = Title;
+        PetName.Text = appearance.DisplayName;
+        Avatar.ApplyAppearance(appearance with { Edge = ScreenEdge.Right });
         CancelButton.Content = L("Отменить выбранное", "Cancel selected reminder");
         CloseButton.Content = L("Закрыть", "Close");
         refreshTimer.Tick += (_, _) => Refresh();

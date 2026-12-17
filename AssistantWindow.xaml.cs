@@ -9,12 +9,14 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using Microsoft.Win32;
 
 namespace TapTapCat;
 
 public partial class AssistantWindow : Window
 {
+    internal sealed record ChatLine(string Author, string Text, bool IsUser);
     private readonly AssistantStore store;
     private readonly AssistantRunner runner;
     private readonly AssistantModels models;
@@ -24,6 +26,7 @@ public partial class AssistantWindow : Window
     private readonly List<AssistantJob> history;
     private readonly List<string> attachments = [];
     private string petName;
+    private PetSettings petAppearance = new();
     private AssistantJob? selected;
     private AssistantJob? deletionTarget;
     private ToolCall? shownApproval;
@@ -31,6 +34,10 @@ public partial class AssistantWindow : Window
     private AssistantSetup? setup;
     private bool exiting;
     private bool changingSelection;
+    private Rect? fullBounds;
+    private bool fullWasMaximized;
+
+    internal bool IsCompact { get; private set; }
 
     internal static string L(string ru, string en) => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ru" ? ru : en;
 
@@ -52,6 +59,11 @@ public partial class AssistantWindow : Window
         DeleteChatButton.Content = L("Удалить чат", "Delete chat");
         BackButton.Content = L("Назад", "Back");
         SetupButton.Content = L("Подключения", "Connections");
+        ExpandButton.Content = L("Развернуть", "Expand");
+        PromptHint.Text = L("Напиши питомцу…", "Message your pet…");
+        EmptyHeading.Text = L("Чем помочь?", "How can I help?");
+        TimerExample.Content = L("Поставь таймер на 30 минут", "Set a timer for 30 minutes");
+        PetHeading.Text = petName;
         SendButton.Content = L("Отправить", "Send");
         AttachButton.Content = L("Приложить файлы", "Attach files");
         ClearButton.Content = L("Убрать вложения", "Clear attachments");
@@ -84,12 +96,108 @@ public partial class AssistantWindow : Window
 
     internal void Present()
     {
+        if (IsCompact)
+        {
+            SetCompact(false);
+            if (fullBounds is { } bounds)
+            {
+                Left = bounds.Left;
+                Top = bounds.Top;
+                Width = bounds.Width;
+                Height = bounds.Height;
+            }
+            else
+            {
+                Width = 870;
+                Height = 650;
+                UpdateLayout();
+                Native.CenterAssistant(new WindowInteropHelper(this).Handle);
+            }
+            if (fullWasMaximized)
+                WindowState = WindowState.Maximized;
+        }
+        ShowAndFocus();
+    }
+
+    internal void PresentCompact(Action<nint> position)
+    {
+        if (!IsCompact && IsLoaded)
+        {
+            fullBounds = RestoreBounds;
+            fullWasMaximized = WindowState == WindowState.Maximized;
+        }
+
+        WindowState = WindowState.Normal;
+        SetCompact(true);
+        Width = 420;
+        Height = 505;
+        ShowAndFocus(() => position(new WindowInteropHelper(this).Handle));
+    }
+
+    private void ShowAndFocus(Action? position = null)
+    {
         if (!IsVisible)
             Show();
         if (WindowState == WindowState.Minimized)
             WindowState = WindowState.Normal;
+        if (position is not null)
+        {
+            UpdateLayout();
+            position();
+        }
         Activate();
         Prompt.Focus();
+    }
+
+    private void SetCompact(bool compact)
+    {
+        IsCompact = compact;
+        MinWidth = compact ? 0 : 610;
+        MinHeight = compact ? 0 : 480;
+        ResizeMode = compact ? ResizeMode.NoResize : ResizeMode.CanResize;
+        ChatLayout.Margin = new Thickness(compact ? 14 : 20);
+        HistoryColumn.Width = new GridLength(compact ? 0 : 212);
+        HistoryPane.Visibility = SetupButton.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        ExpandButton.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
+        PetReminder.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
+        AttachButton.Content = compact ? L("Файлы", "Files") : L("Приложить файлы", "Attach files");
+        Refresh();
+    }
+
+    private void ExpandChat(object sender, RoutedEventArgs e) => Present();
+
+    private void UseTimerExample(object sender, RoutedEventArgs e)
+    {
+        Prompt.Text = (string)TimerExample.Content;
+        Prompt.CaretIndex = Prompt.Text.Length;
+        Prompt.Focus();
+    }
+
+    private void WindowKeyDown(object sender, KeyEventArgs e)
+    {
+        if (IsCompact && e.Key == Key.Escape)
+        {
+            Hide();
+            e.Handled = true;
+        }
+    }
+
+    internal void SetPetAppearance(PetSettings settings)
+    {
+        petAppearance = settings;
+        PetAvatar.ApplyAppearance(settings with { Edge = ScreenEdge.Right });
+        SetPetName(settings.DisplayName);
+    }
+
+    internal void RefreshPetReminder()
+    {
+        if (!IsCompact)
+            return;
+
+        var reminder = store.ActiveReminders().FirstOrDefault();
+        PetReminder.Text = reminder is null
+            ? L("Нет предстоящих напоминаний", "No upcoming reminders")
+            : $"{L("Ближайшее", "Next")} · {reminder.Due.LocalDateTime:g}\n{reminder.Title}";
     }
 
     internal void SetVoiceState(string text) => VoiceState.Text = text;
@@ -97,6 +205,7 @@ public partial class AssistantWindow : Window
     internal void SetPetName(string name)
     {
         petName = name;
+        PetHeading.Text = petName;
         Title = $"{petName} · Tap Tap Cat";
         Refresh();
     }
@@ -150,6 +259,9 @@ public partial class AssistantWindow : Window
     {
         if (exiting)
             return;
+        RefreshPetReminder();
+        State.Visibility = selected is null ? Visibility.Collapsed : Visibility.Visible;
+        EmptyChat.Visibility = selected is null ? Visibility.Visible : Visibility.Collapsed;
         State.Text = selected is null ? L("Что поручить питомцу?", "What would you like to delegate?") : selected.Status switch
         {
             JobStatus.Working => L("В работе", "Working"),
@@ -160,11 +272,9 @@ public partial class AssistantWindow : Window
             JobStatus.Uncertain => L("Проверь результат в Google перед новым поручением", "Check the outcome in Google before retrying"),
             _ => L("Ошибка", "Failed")
         };
-        Transcript.ItemsSource = selected is null
-            ? new[] { L("Попробуй: поставь таймер на 30 минут", "Try: set a timer for 30 minutes") }
-            : selected.Turns.Where(turn => turn.Role != "tool" && !string.IsNullOrWhiteSpace(turn.Text))
-                .Select(turn => (turn.Role == "user" ? L("Ты", "You") : petName) + "\n" + turn.Text)
-                .Concat(selected.Steps.Select(step => "· " + step)).ToArray();
+        Transcript.ItemsSource = selected?.Turns.Where(turn => turn.Role != "tool" && !string.IsNullOrWhiteSpace(turn.Text))
+            .Select(turn => new ChatLine(turn.Role == "user" ? L("Ты", "You") : petName, turn.Text, turn.Role == "user"))
+            .Concat(selected.Steps.Select(step => new ChatLine("", step, false))).ToArray();
         ResultButtons.Children.Clear();
         if (selected is not null)
         {
@@ -179,9 +289,12 @@ public partial class AssistantWindow : Window
             ApprovalText.Text = AssistantRunner.Review(shownApproval);
         bool busy = active is not null;
         DeleteChatButton.IsEnabled = CanDeleteChat;
+        DeleteChatButton.Visibility = selected is null ? Visibility.Collapsed : Visibility.Visible;
         RefreshDeletePanel();
         RefreshReminderChoices(busy);
         StopButton.IsEnabled = busy;
+        StopButton.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        ClearButton.Visibility = attachments.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         SendButton.IsEnabled = !busy && selected?.Status != JobStatus.Uncertain;
         SetupButton.IsEnabled = !busy;
         ApproveButton.IsEnabled = DeclineButton.IsEnabled = !busy;
@@ -236,7 +349,7 @@ public partial class AssistantWindow : Window
 
     private void OpenReminders(object sender, RoutedEventArgs e)
     {
-        new RemindersWindow(store) { Owner = this }.ShowDialog();
+        new RemindersWindow(store, petAppearance) { Owner = this }.ShowDialog();
         Refresh();
     }
 
@@ -328,7 +441,8 @@ public partial class AssistantWindow : Window
     private async void Send(object sender, RoutedEventArgs e) => await SubmitAsync();
     private async void PromptKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control)
+        if (e.Key == Key.Enter && (Keyboard.Modifiers == ModifierKeys.Control ||
+            (IsCompact && Keyboard.Modifiers == ModifierKeys.None)))
         {
             e.Handled = true;
             await SubmitAsync();
@@ -385,8 +499,7 @@ public partial class AssistantWindow : Window
             sources += L("\nПо запросу: события основного календаря Google.", "\nIf requested: events from the primary Google Calendar.");
         if (string.IsNullOrWhiteSpace(sources))
             return true;
-        return MessageBox.Show(this, L("Текст этих источников может быть передан OpenAI:\n", "Text from these sources may be sent to OpenAI:\n") + sources,
-            "Tap Tap Cat", MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK;
+        return new CloudConsentWindow(this, sources).ShowDialog() == true;
     }
 
     private async void Approve(object sender, RoutedEventArgs e)

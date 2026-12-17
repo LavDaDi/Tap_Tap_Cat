@@ -17,16 +17,18 @@ internal sealed class AssistantHost : IDisposable
     private readonly AssistantRunner runner;
     private readonly DispatcherTimer reminders;
     private readonly Action<string> notify;
+    private readonly Action<nint> placeChat;
     private readonly CancellationTokenSource life = new();
     private AssistantWindow? window;
-    private string petName;
+    private PetSettings appearance;
     private bool recording;
     private string? hotkeyError;
 
-    internal AssistantHost(CatWindow cat, Action<string> notify, string petName)
+    internal AssistantHost(CatWindow cat, Action<string> notify, Action<nint> placeChat, PetSettings appearance)
     {
         this.notify = notify;
-        this.petName = petName;
+        this.placeChat = placeChat;
+        this.appearance = appearance;
         store = AssistantStore.ForCurrentUser();
         models = new AssistantModels(http);
         google = new AssistantGoogle(http, store);
@@ -41,38 +43,47 @@ internal sealed class AssistantHost : IDisposable
         reminders.Start();
     }
 
-    internal void Open()
+    private AssistantWindow GetWindow()
     {
-        window ??= new AssistantWindow(store, runner, models, google, voice, hotkeys, petName);
-        window.Present();
+        if (window is null)
+        {
+            window = new AssistantWindow(store, runner, models, google, voice, hotkeys, appearance.DisplayName);
+            window.SetPetAppearance(appearance);
+        }
         if (hotkeyError is { } error)
         {
             window.SetVoiceState(error);
             hotkeyError = null;
         }
+        return window;
     }
 
-    internal void SetPetName(string name)
-    {
-        if (petName == name)
-            return;
+    internal void Open() => GetWindow().Present();
 
-        petName = name;
-        window?.SetPetName(name);
+    internal void OpenCompact() => GetWindow().PresentCompact(placeChat);
+
+    internal void SetAppearance(PetSettings value)
+    {
+        appearance = value;
+        window?.SetPetAppearance(value);
     }
 
     private void CheckReminders()
     {
         var due = store.TakeDue(DateTimeOffset.UtcNow);
         if (due.Count > 0)
+        {
+            window?.RefreshPetReminder();
             notify(string.Join("\n", due));
+        }
     }
 
     private async void Dictate(int key)
     {
         if (recording)
             return;
-        Open();
+        if (window is not { IsVisible: true, IsCompact: true })
+            Open();
         recording = true;
         try
         {

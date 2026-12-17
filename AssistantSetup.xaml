@@ -2,16 +2,16 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Tap Tap Cat" Width="470" SizeToContent="Height" MaxHeight="700"
-        WindowStartupLocation="CenterOwner" Background="#F8F5F1" Foreground="#3B3139"
+        WindowStartupLocation="CenterOwner" Background="{StaticResource Paper}" Foreground="{StaticResource Ink}"
         FontFamily="Segoe UI" FontSize="14">
     <Window.Resources>
-        <Style TargetType="Button"><Setter Property="Padding" Value="10,5" /><Setter Property="Margin" Value="0,6,8,0" /></Style>
-        <Style TargetType="TextBox"><Setter Property="Margin" Value="0,2,0,9" /><Setter Property="Padding" Value="5" /></Style>
-        <Style TargetType="PasswordBox"><Setter Property="Margin" Value="0,2,0,9" /><Setter Property="Padding" Value="5" /></Style>
+        <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Margin" Value="0,6,8,0" /></Style>
+        <Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}"><Setter Property="Margin" Value="0,2,0,9" /></Style>
+        <Style TargetType="PasswordBox" BasedOn="{StaticResource {x:Type PasswordBox}}"><Setter Property="Margin" Value="0,2,0,9" /></Style>
     </Window.Resources>
     <ScrollViewer VerticalScrollBarVisibility="Auto">
         <StackPanel Margin="22">
-            <TextBlock x:Name="ModelHeading" FontWeight="SemiBold" FontSize="17" />
+            <TextBlock x:Name="ModelHeading" Style="{StaticResource Heading}" />
             <ComboBox x:Name="Provider" Margin="0,7,0,10" />
             <Label x:Name="ModelLabel" Target="{Binding ElementName=ModelName}" Padding="0" />
             <TextBox x:Name="ModelName" />
@@ -21,14 +21,14 @@
             <Button x:Name="SaveModelButton" Click="SaveModel" HorizontalAlignment="Left" />
 
             <Separator Margin="0,16,0,10" />
-            <TextBlock Text="Google Календарь / Gmail" FontWeight="SemiBold" FontSize="17" />
+            <TextBlock Text="Google Календарь / Gmail" Style="{StaticResource Heading}" FontSize="20" />
             <TextBlock x:Name="GoogleStatus" TextWrapping="Wrap" Margin="0,5,0,0" />
             <WrapPanel>
                 <Button x:Name="ConnectButton" Click="ConnectGoogle" />
                 <Button x:Name="DisconnectButton" Click="DisconnectGoogle" />
             </WrapPanel>
             <Separator Margin="0,16,0,10" />
-            <TextBlock x:Name="KeysHeading" FontWeight="SemiBold" FontSize="17" />
+            <TextBlock x:Name="KeysHeading" Style="{StaticResource Heading}" FontSize="20" />
             <Label x:Name="ChatLabel" Target="{Binding ElementName=ChatKey}" Padding="0" Margin="0,5,0,0" />
             <TextBox x:Name="ChatKey" />
             <Label x:Name="VoiceLabel" Target="{Binding ElementName=VoiceKey}" Padding="0" />

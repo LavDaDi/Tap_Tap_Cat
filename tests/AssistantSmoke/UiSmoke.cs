@@ -19,6 +19,10 @@ internal static class UiSmoke
         var thread = new Thread(() =>
         {
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            app.Resources.MergedDictionaries.Add(new ResourceDictionary
+            {
+                Source = new Uri("pack://application:,,,/TapTapCat;component/PetTheme.xaml")
+            });
             app.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () =>
             {
                 try
@@ -33,18 +37,35 @@ internal static class UiSmoke
                     var pet = CheckPetSettings(root);
                     CheckCustomAvatar(root, cat);
                     var window = new AssistantWindow(store, runner, models, google, new AssistantVoice(root), hotkeys, pet.DisplayName);
-                    window.Present();
+                    window.SetPetAppearance(pet);
+                    window.PresentCompact(_ => { });
                     window.UpdateLayout();
+                    if (!window.IsCompact || !window.IsVisible ||
+                        ((TextBlock)window.FindName("PetHeading")).Text != pet.DisplayName ||
+                        ((CatSprite)window.FindName("PetAvatar")).FindName("KroshModel") is not FrameworkElement { IsVisible: true })
+                        throw new InvalidOperationException("The mini-chat did not open with the pet's avatar and name.");
                     var prompt = (TextBox)window.FindName("Prompt");
                     prompt.Text = "поставь таймер на 30 минут";
                     ((Button)window.FindName("SendButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     var jobs = store.LoadJobs();
                     if (jobs.Count != 1 || jobs[0].Status != JobStatus.Done || prompt.Text.Length != 0)
                         throw new InvalidOperationException("The WPF Send button did not execute the typed timer.");
+                    if (!((TextBlock)window.FindName("PetReminder")).Text.Contains(store.ActiveReminders().First().Title))
+                        throw new InvalidOperationException("The mini-chat did not display the upcoming timer.");
+                    window.UpdateLayout();
+                    SaveImage(window, (int)window.ActualWidth, (int)window.ActualHeight, "pet-mini-chat-smoke.png");
+                    prompt.Text = "черновик";
+                    Click(window, "ExpandButton");
+                    if (window.IsCompact || prompt.Text != "черновик" ||
+                        ((ListBox)window.FindName("Jobs")).SelectedItem is not AssistantJob selected || selected.Id != jobs[0].Id)
+                        throw new InvalidOperationException("Expanding mini-chat must preserve the draft and active conversation.");
+                    window.UpdateLayout();
+                    SaveImage(window, (int)window.ActualWidth, (int)window.ActualHeight, "pet-full-chat-smoke.png");
+                    prompt.Clear();
                     window.SetPetName("Пушок");
                     var transcript = (ItemsControl)window.FindName("Transcript");
                     if (!window.Title.StartsWith("Пушок", StringComparison.Ordinal) ||
-                        !transcript.Items.OfType<string>().Any(line => line.StartsWith("Пушок\n", StringComparison.Ordinal)))
+                        !transcript.Items.OfType<AssistantWindow.ChatLine>().Any(line => line.Author == "Пушок"))
                         throw new InvalidOperationException("The assistant did not update its display name.");
                     window.AddDictation("проверь отчёт");
                     if (!prompt.Text.Contains("проверь отчёт") || store.LoadJobs().Count != 1)
@@ -65,10 +86,12 @@ internal static class UiSmoke
                     if (store.LoadJobs().Count != 0 || store.ActiveReminders() is not [{ JobId: null }])
                         throw new InvalidOperationException("The keep-reminders button did not detach the reminder.");
 
-                    var reminders = new RemindersWindow(store) { Owner = window };
+                    var reminders = new RemindersWindow(store, pet) { Owner = window };
                     reminders.Loaded += (_, _) =>
                     {
                         ((ListBox)reminders.FindName("ReminderList")).SelectedIndex = 0;
+                        reminders.UpdateLayout();
+                        SaveImage(reminders, (int)reminders.ActualWidth, (int)reminders.ActualHeight, "pet-reminders-smoke.png");
                         Click(reminders, "CancelButton");
                         reminders.Close();
                     };
@@ -76,11 +99,18 @@ internal static class UiSmoke
                     if (store.ActiveReminders().Count != 0)
                         throw new InvalidOperationException("The global reminders window did not cancel the detached reminder.");
 
+                    var notice = new FocusNotice(pet, "Открыть отчёт");
+                    notice.Show();
+                    notice.UpdateLayout();
+                    SaveImage(notice, (int)notice.ActualWidth, (int)notice.ActualHeight, "pet-notice-smoke.png");
+                    notice.Close();
+
                     window.UpdateLayout();
                     SaveImage(window, (int)window.ActualWidth, (int)window.ActualHeight, "assistant-smoke-window.png");
                     window.Exit();
                     cat.Close();
                     Console.WriteLine("PASS WPF chat executes a typed timer and leaves dictated text editable");
+                    Console.WriteLine("PASS WPF mini-chat shows avatar and next reminder, expand keeps thread and draft");
                     Console.WriteLine("PASS WPF typed cancellation, back, delete-and-keep, and global reminder cancellation");
                 }
                 catch (Exception error) { failure = error; }
