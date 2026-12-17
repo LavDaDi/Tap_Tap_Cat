@@ -40,6 +40,11 @@ public partial class AccessoryEditor : Canvas
         accessory = selected;
         placement = value;
         Visibility = editable && selected != CatAccessory.None ? Visibility.Visible : Visibility.Collapsed;
+        RefreshHandles();
+    }
+
+    internal void RefreshHandles()
+    {
         if (Visibility == Visibility.Visible)
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, PositionHandles);
     }

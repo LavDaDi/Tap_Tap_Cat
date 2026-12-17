@@ -29,6 +29,7 @@ public partial class CatWindow : Window
 
     internal void ApplyAppearance(PetSettings settings)
     {
+        Sprite.SetDisplayScale(settings.SizePercent / 100.0);
         Sprite.ApplyAppearance(settings);
         UpdateLayout();
     }

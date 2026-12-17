@@ -23,6 +23,7 @@ public partial class AssistantWindow : Window
     private readonly AssistantHotkeys hotkeys;
     private readonly List<AssistantJob> history;
     private readonly List<string> attachments = [];
+    private string petName;
     private AssistantJob? selected;
     private AssistantJob? deletionTarget;
     private ToolCall? shownApproval;
@@ -34,7 +35,7 @@ public partial class AssistantWindow : Window
     internal static string L(string ru, string en) => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ru" ? ru : en;
 
     internal AssistantWindow(AssistantStore store, AssistantRunner runner, AssistantModels models, AssistantGoogle google,
-        AssistantVoice voice, AssistantHotkeys hotkeys)
+        AssistantVoice voice, AssistantHotkeys hotkeys, string petName)
     {
         this.store = store;
         this.runner = runner;
@@ -42,7 +43,9 @@ public partial class AssistantWindow : Window
         this.google = google;
         this.voice = voice;
         this.hotkeys = hotkeys;
+        this.petName = petName;
         InitializeComponent();
+        Title = $"{petName} · Tap Tap Cat";
         HistoryTitle.Text = L("Поручения", "Tasks");
         NewButton.Content = L("Новое поручение", "New task");
         RemindersButton.Content = L("Напоминания", "Reminders");
@@ -90,6 +93,14 @@ public partial class AssistantWindow : Window
     }
 
     internal void SetVoiceState(string text) => VoiceState.Text = text;
+
+    internal void SetPetName(string name)
+    {
+        petName = name;
+        Title = $"{petName} · Tap Tap Cat";
+        Refresh();
+    }
+
     internal void AddDictation(string text)
     {
         if (string.IsNullOrWhiteSpace(text))
@@ -139,7 +150,7 @@ public partial class AssistantWindow : Window
     {
         if (exiting)
             return;
-        State.Text = selected is null ? L("Что поручить котику?", "What would you like to delegate?") : selected.Status switch
+        State.Text = selected is null ? L("Что поручить питомцу?", "What would you like to delegate?") : selected.Status switch
         {
             JobStatus.Working => L("В работе", "Working"),
             JobStatus.Waiting => L("Ждёт ответа", "Waiting for input"),
@@ -152,7 +163,7 @@ public partial class AssistantWindow : Window
         Transcript.ItemsSource = selected is null
             ? new[] { L("Попробуй: поставь таймер на 30 минут", "Try: set a timer for 30 minutes") }
             : selected.Turns.Where(turn => turn.Role != "tool" && !string.IsNullOrWhiteSpace(turn.Text))
-                .Select(turn => (turn.Role == "user" ? L("Ты", "You") : "Tap Tap Cat") + "\n" + turn.Text)
+                .Select(turn => (turn.Role == "user" ? L("Ты", "You") : petName) + "\n" + turn.Text)
                 .Concat(selected.Steps.Select(step => "· " + step)).ToArray();
         ResultButtons.Children.Clear();
         if (selected is not null)

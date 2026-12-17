@@ -28,15 +28,54 @@ public partial class CatSprite : UserControl
         Unloaded += (_, _) => StopAmbientAnimations();
     }
 
+    internal void SetDisplayScale(double scale)
+    {
+        if (LayoutTransform is not ScaleTransform current || current.ScaleX != scale)
+            LayoutTransform = new ScaleTransform(scale, scale);
+    }
+
     internal void ApplyAppearance(PetSettings settings)
     {
-        double scale = settings.SizePercent / 100.0;
-        LayoutTransform = new ScaleTransform(scale, scale);
         Mirror.ScaleX = settings.Edge == ScreenEdge.Left ? -1 : 1;
         Bow.Visibility = settings.Accessory == CatAccessory.Bow ? Visibility.Visible : Visibility.Collapsed;
         Hat.Visibility = settings.Accessory == CatAccessory.Hat ? Visibility.Visible : Visibility.Collapsed;
         ApplyAccessoryPlacement(CatAccessory.Bow, settings.BowPlacement);
         ApplyAccessoryPlacement(CatAccessory.Hat, settings.HatPlacement);
+
+        bool wasCustom = CustomImage.Source is not null;
+        var image = settings.Character == PetCharacter.Custom ? settings.CustomAvatar : null;
+        bool isCustom = image is not null;
+        var character = settings.Character == PetCharacter.Custom && !isCustom ? PetCharacter.Cat : settings.Character;
+        CustomImage.Source = image;
+        CustomImage.Visibility = isCustom ? Visibility.Visible : Visibility.Collapsed;
+        BuiltInFace.Visibility = TapPaws.Visibility = GripPaws.Visibility = SleepPaws.Visibility =
+            isCustom ? Visibility.Collapsed : Visibility.Visible;
+        if (image is not null)
+        {
+            double fit = Math.Min(150.0 / image.PixelWidth, 132.0 / image.PixelHeight);
+            CustomImage.Width = image.PixelWidth * fit;
+            CustomImage.Height = image.PixelHeight * fit;
+            Canvas.SetLeft(CustomImage, 94 - CustomImage.Width / 2);
+            Canvas.SetTop(CustomImage, 134.5 - CustomImage.Height);
+        }
+        if (wasCustom != isCustom)
+        {
+            StopTapping();
+            RefreshRestPose();
+        }
+
+        bool isCat = character == PetCharacter.Cat;
+        CatModel.Visibility = isCat ? Visibility.Visible : Visibility.Collapsed;
+        KroshModel.Visibility = character == PetCharacter.Krosh ? Visibility.Visible : Visibility.Collapsed;
+        YozhikModel.Visibility = character == PetCharacter.Yozhik ? Visibility.Visible : Visibility.Collapsed;
+        NyushaModel.Visibility = character == PetCharacter.Nyusha ? Visibility.Visible : Visibility.Collapsed;
+        BarashModel.Visibility = character == PetCharacter.Barash ? Visibility.Visible : Visibility.Collapsed;
+        RoundEyeWhites.Visibility = isCat || character == PetCharacter.Yozhik ? Visibility.Collapsed : Visibility.Visible;
+        SmileLine.Visibility = CatModel.Visibility;
+        RoundSmile.Visibility = isCat ? Visibility.Collapsed : Visibility.Visible;
+        KroshTeeth.Visibility = KroshModel.Visibility;
+        Canvas.SetTop(MeowMouth, isCat ? 107 : 112);
+        Canvas.SetTop(SleepMouth, isCat ? 0 : 4);
 
         (Color fur, Color patch) = settings.Coat switch
         {
@@ -44,8 +83,18 @@ public partial class CatSprite : UserControl
             CatCoat.Gray => (Color.FromRgb(215, 222, 234), Color.FromRgb(149, 161, 185)),
             _ => (Color.FromRgb(255, 248, 236), Color.FromRgb(221, 201, 236))
         };
-        Artwork.Resources["Fur"] = new SolidColorBrush(fur);
+        (Color limbs, Color pads) = character switch
+        {
+            PetCharacter.Krosh => (Color.FromRgb(120, 215, 242), Color.FromRgb(159, 228, 249)),
+            PetCharacter.Yozhik => (Color.FromRgb(230, 138, 168), Color.FromRgb(205, 103, 148)),
+            PetCharacter.Nyusha => (Color.FromRgb(248, 181, 197), Color.FromRgb(224, 122, 153)),
+            PetCharacter.Barash => (Color.FromRgb(203, 170, 228), Color.FromRgb(170, 129, 199)),
+            _ => (fur, Color.FromRgb(250, 158, 159))
+        };
+        Artwork.Resources["Fur"] = new SolidColorBrush(limbs);
         Artwork.Resources["Lavender"] = new SolidColorBrush(patch);
+        Artwork.Resources["LimbPads"] = new SolidColorBrush(pads);
+        Artwork.Resources["LimbCreases"] = new SolidColorBrush(isCat ? Color.FromRgb(249, 198, 196) : pads);
     }
 
     internal void ApplyAccessoryPlacement(CatAccessory accessory, AccessoryPlacement placement)
@@ -92,7 +141,7 @@ public partial class CatSprite : UserControl
                     EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
                 });
         }
-        else
+        else if (CustomImage.Source is null)
             ScheduleBlink();
     }
 
@@ -154,8 +203,19 @@ public partial class CatSprite : UserControl
 
     internal void Tap(bool left)
     {
-        if (!IsVisible || sleeping)
+        if (!IsVisible || sleeping || peeking)
             return;
+
+        if (CustomImage.Source is not null)
+        {
+            AvatarTap.BeginAnimation(TranslateTransform.YProperty,
+                new DoubleAnimation(3, 0, TimeSpan.FromMilliseconds(145))
+                {
+                    EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut },
+                    FillBehavior = FillBehavior.Stop
+                });
+            return;
+        }
 
         // The entire sprite mirrors on the left edge, including the paws.
         if (Mirror.ScaleX < 0)
@@ -168,6 +228,7 @@ public partial class CatSprite : UserControl
 
     private void StopTapping()
     {
+        AvatarTap.BeginAnimation(TranslateTransform.YProperty, null);
         LeftPalm.BeginAnimation(ScaleTransform.ScaleYProperty, null);
         RightPalm.BeginAnimation(ScaleTransform.ScaleYProperty, null);
         LeftContact.BeginAnimation(ScaleTransform.ScaleYProperty, null);
@@ -189,7 +250,7 @@ public partial class CatSprite : UserControl
 
     internal bool Mew()
     {
-        if (!CanMeow)
+        if (!CanMeow || CustomImage.Source is not null)
             return false;
 
         Smile.Visibility = Visibility.Collapsed;

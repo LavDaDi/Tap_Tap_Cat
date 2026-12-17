@@ -2,9 +2,11 @@ using System;
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Windows.Media.Imaging;
 
 namespace TapTapCat;
 
+internal enum PetCharacter { Cat, Krosh, Yozhik, Nyusha, Barash, Custom }
 internal enum CatCoat { Cream, Ginger, Gray }
 internal enum CatAccessory { None, Bow, Hat }
 internal enum ScreenEdge { Right, Left }
@@ -29,6 +31,15 @@ internal readonly record struct AccessoryPlacement(double X, double Y, double An
 
 internal sealed record PetSettings
 {
+    internal const int NameMaxLength = 32;
+    internal const int MinSizePercent = 25;
+    internal const int MaxSizePercent = 250;
+
+    public PetCharacter Character { get; init; }
+    public Guid? CustomAvatarId { get; init; }
+    [JsonIgnore]
+    internal BitmapSource? CustomAvatar { get; init; }
+    public string Name { get; init; } = "";
     public int SizePercent { get; init; } = 100;
     public CatCoat Coat { get; init; } = CatCoat.Cream;
     public CatAccessory Accessory { get; init; }
@@ -41,9 +52,33 @@ internal sealed record PetSettings
     public bool MeowAnimation { get; init; } = true;
     public bool MeowSound { get; init; } = true;
 
+    internal string DisplayName => Name.Length > 0 ? Name : CharacterName(Character);
+
+    internal static string CharacterName(PetCharacter character) => character switch
+    {
+        PetCharacter.Krosh => "Крош",
+        PetCharacter.Yozhik => "Ёжик",
+        PetCharacter.Nyusha => "Нюша",
+        PetCharacter.Barash => "Бараш",
+        PetCharacter.Custom => "Свой персонаж",
+        _ => "Котик"
+    };
+
+    internal static string NormalizeName(string? name)
+    {
+        string singleLine = string.Join(" ", (name ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        if (singleLine.Length <= NameMaxLength)
+            return singleLine;
+
+        int length = char.IsHighSurrogate(singleLine[NameMaxLength - 1]) ? NameMaxLength - 1 : NameMaxLength;
+        return singleLine[..length].TrimEnd();
+    }
+
     internal PetSettings Normalize() => this with
     {
-        SizePercent = SizePercent is 75 or 100 or 125 ? SizePercent : 100,
+        Character = Enum.IsDefined(Character) ? Character : PetCharacter.Cat,
+        Name = NormalizeName(Name),
+        SizePercent = Math.Clamp(SizePercent, MinSizePercent, MaxSizePercent),
         Coat = Enum.IsDefined(Coat) ? Coat : CatCoat.Cream,
         Accessory = Enum.IsDefined(Accessory) ? Accessory : CatAccessory.None,
         BowPlacement = BowPlacement.Normalize(CatAccessory.Bow),
@@ -66,7 +101,7 @@ internal sealed class SettingsStore(string path)
     internal static SettingsStore ForCurrentUser() => new(Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TapTapCat", "settings.json"));
 
-    internal PetSettings Load()
+    private PetSettings ReadSettings()
     {
         try
         {
@@ -78,11 +113,68 @@ internal sealed class SettingsStore(string path)
         }
     }
 
+    internal PetSettings Load()
+    {
+        var settings = ReadSettings();
+        if (settings.CustomAvatarId is Guid id)
+        {
+            try
+            {
+                return settings with { CustomAvatar = CustomAvatarImage.Load(AvatarPath(id)) };
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                settings = settings with { CustomAvatarId = null };
+            }
+        }
+
+        return settings.Character == PetCharacter.Custom ? settings with { Character = PetCharacter.Cat } : settings;
+    }
+
     internal void Save(PetSettings settings)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var previousAvatar = ReadSettings().CustomAvatarId;
+        var id = settings.CustomAvatarId;
+        string? avatarPath = id is Guid avatarId ? AvatarPath(avatarId) : null;
+        string? stagedAvatar = avatarPath is not null && !File.Exists(avatarPath) ? avatarPath + ".tmp" : null;
         string temporary = path + ".tmp";
-        File.WriteAllText(temporary, JsonSerializer.Serialize(settings, JsonOptions));
-        File.Move(temporary, path, overwrite: true);
+        bool wroteAvatar = false;
+        try
+        {
+            if (stagedAvatar is not null)
+            {
+                var image = settings.CustomAvatar ?? throw new IOException("Custom avatar image is missing.");
+                CustomAvatarImage.SavePng(image, stagedAvatar);
+                File.Move(stagedAvatar, avatarPath!);
+                wroteAvatar = true;
+            }
+
+            File.WriteAllText(temporary, JsonSerializer.Serialize(settings, JsonOptions));
+            File.Move(temporary, path, overwrite: true);
+        }
+        catch
+        {
+            if (wroteAvatar)
+                TryDelete(avatarPath!);
+            throw;
+        }
+        finally
+        {
+            TryDelete(temporary);
+            if (stagedAvatar is not null)
+                TryDelete(stagedAvatar);
+        }
+
+        if (previousAvatar is Guid previous && previous != id)
+            TryDelete(AvatarPath(previous));
+    }
+
+    private string AvatarPath(Guid id) => Path.Combine(Path.GetDirectoryName(path)!, $"avatar-{id:N}.png");
+
+    private static void TryDelete(string file)
+    {
+        try { File.Delete(file); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 }

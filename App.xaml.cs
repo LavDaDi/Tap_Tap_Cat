@@ -59,10 +59,10 @@ public partial class App : Application
             meow.Load();
 
             menu = CreateTrayMenu();
-            tray = new Forms.NotifyIcon { Icon = icon, Text = "Tap Tap Cat", ContextMenuStrip = menu, Visible = true };
+            tray = new Forms.NotifyIcon { Icon = icon, Text = TrayTitle, ContextMenuStrip = menu, Visible = true };
             try
             {
-                assistant = new AssistantHost(cat, ShowReminder);
+                assistant = new AssistantHost(cat, ShowReminder, settings.DisplayName);
             }
             catch (Exception error)
             {
@@ -84,7 +84,7 @@ public partial class App : Application
     private Forms.ContextMenuStrip CreateTrayMenu()
     {
         var trayMenu = new Forms.ContextMenuStrip();
-        var show = new Forms.ToolStripMenuItem("Скрыть котика", null, (_, _) =>
+        var show = new Forms.ToolStripMenuItem("Скрыть питомца", null, (_, _) =>
         {
             if (cat!.IsVisible)
             {
@@ -167,7 +167,7 @@ public partial class App : Application
         var counter = new Forms.ToolStripMenuItem { Enabled = false };
         trayMenu.Opening += (_, _) =>
         {
-            show.Text = cat!.IsVisible ? "Скрыть котика" : "Показать котика";
+            show.Text = cat!.IsVisible ? "Скрыть питомца" : "Показать питомца";
             counter.Text = $"Ударов за запуск: {desktop!.TapCount:N0}";
             RefreshFocusMenu();
         };
@@ -208,11 +208,15 @@ public partial class App : Application
         settings = value;
         cat!.ApplyAppearance(value);
         desktop!.ApplySettings(value);
+        tray!.Text = TrayTitle;
+        assistant?.SetPetName(value.DisplayName);
         if (!CanPlayMeow)
             meow!.Stop();
         if (!value.MeowAnimation)
             cat.StopMeow();
     }
+
+    private string TrayTitle => $"{settings.DisplayName} · Tap Tap Cat";
 
     private void StartFocus(int minutes)
     {

@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Net.Http;
 using System.Threading;
 using System.Windows;
@@ -29,7 +30,9 @@ internal static class UiSmoke
                     var google = new AssistantGoogle(http, store);
                     var models = new AssistantModels(http);
                     var runner = new AssistantRunner(store, models, google, TimeProvider.System, TimeZoneInfo.Local);
-                    var window = new AssistantWindow(store, runner, models, google, new AssistantVoice(root), hotkeys);
+                    var pet = CheckPetSettings(root);
+                    CheckCustomAvatar(root, cat);
+                    var window = new AssistantWindow(store, runner, models, google, new AssistantVoice(root), hotkeys, pet.DisplayName);
                     window.Present();
                     window.UpdateLayout();
                     var prompt = (TextBox)window.FindName("Prompt");
@@ -38,6 +41,11 @@ internal static class UiSmoke
                     var jobs = store.LoadJobs();
                     if (jobs.Count != 1 || jobs[0].Status != JobStatus.Done || prompt.Text.Length != 0)
                         throw new InvalidOperationException("The WPF Send button did not execute the typed timer.");
+                    window.SetPetName("Пушок");
+                    var transcript = (ItemsControl)window.FindName("Transcript");
+                    if (!window.Title.StartsWith("Пушок", StringComparison.Ordinal) ||
+                        !transcript.Items.OfType<string>().Any(line => line.StartsWith("Пушок\n", StringComparison.Ordinal)))
+                        throw new InvalidOperationException("The assistant did not update its display name.");
                     window.AddDictation("проверь отчёт");
                     if (!prompt.Text.Contains("проверь отчёт") || store.LoadJobs().Count != 1)
                         throw new InvalidOperationException("Dictation must fill the editable draft without sending.");
@@ -69,14 +77,7 @@ internal static class UiSmoke
                         throw new InvalidOperationException("The global reminders window did not cancel the detached reminder.");
 
                     window.UpdateLayout();
-                    var bitmap = new RenderTargetBitmap((int)window.ActualWidth, (int)window.ActualHeight, 96, 96, PixelFormats.Pbgra32);
-                    bitmap.Render(window);
-                    var encoder = new PngBitmapEncoder();
-                    encoder.Frames.Add(BitmapFrame.Create(bitmap));
-                    string image = Path.GetFullPath("obj/assistant-smoke-window.png");
-                    Directory.CreateDirectory(Path.GetDirectoryName(image)!);
-                    using var output = File.Create(image);
-                    encoder.Save(output);
+                    SaveImage(window, (int)window.ActualWidth, (int)window.ActualHeight, "assistant-smoke-window.png");
                     window.Exit();
                     cat.Close();
                     Console.WriteLine("PASS WPF chat executes a typed timer and leaves dictated text editable");
@@ -96,4 +97,187 @@ internal static class UiSmoke
 
     private static void Click(Window window, string name) =>
         ((Button)window.FindName(name)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+    private static PetSettings CheckPetSettings(string root)
+    {
+        string path = Path.Combine(root, "pet-settings.json");
+        File.WriteAllText(path, """{"Coat":"Ginger","SizePercent":75}""");
+        var store = new SettingsStore(path);
+        var initial = store.Load();
+        if (initial.Character != PetCharacter.Cat || initial.Name.Length != 0 || initial.Coat != CatCoat.Ginger ||
+            initial.SizePercent != 75)
+            throw new InvalidOperationException("Old settings did not keep the cat, coat and size.");
+
+        var settings = new SettingsWindow(initial, store.Save);
+        settings.Show();
+        settings.UpdateLayout();
+        var character = (ComboBox)settings.FindName("CharacterChoice");
+        var coat = (ComboBox)settings.FindName("CoatChoice");
+        var pose = (ComboBox)settings.FindName("PoseChoice");
+        var name = (TextBox)settings.FindName("PetName");
+        var previewName = (TextBlock)settings.FindName("PreviewName");
+        var preview = (CatSprite)settings.FindName("Preview");
+        var modelNames = new[] { "CatModel", "KroshModel", "YozhikModel", "NyushaModel", "BarashModel" };
+        int width = (int)preview.Width;
+        int height = (int)preview.Height;
+        var gallery = new DrawingVisual();
+        var size = (Slider)settings.FindName("SizeSlider");
+        var outline = (FrameworkElement)settings.FindName("PetResizeOutline");
+        double initialWidth = outline.Width;
+        size.Value = 100;
+        if (!double.IsFinite(initialWidth) || Math.Abs(outline.Width / initialWidth - 100.0 / 75) > 0.001)
+            throw new InvalidOperationException("Changing the size did not update the resize frame proportionally.");
+        using (var drawing = gallery.RenderOpen())
+        {
+            drawing.DrawRectangle(Brushes.Lavender, null, new Rect(0, 0, width * modelNames.Length, height * pose.Items.Count));
+            foreach (var model in Enum.GetValues<PetCharacter>().Where(model => model != PetCharacter.Custom))
+            {
+                character.SelectedValue = model;
+                for (int i = 0; i < modelNames.Length; i++)
+                {
+                    bool visible = ((FrameworkElement)preview.FindName(modelNames[i])).Visibility == Visibility.Visible;
+                    if (visible != (i == (int)model))
+                        throw new InvalidOperationException($"The settings did not switch the model to {model}.");
+                }
+                if (previewName.Text != PetSettings.CharacterName(model) || coat.IsEnabled != (model == PetCharacter.Cat))
+                    throw new InvalidOperationException($"The settings did not update the name and coat selector for {model}.");
+                for (int i = 0; i < pose.Items.Count; i++)
+                {
+                    pose.SelectedIndex = i;
+                    settings.UpdateLayout();
+                    var windowImage = new RenderTargetBitmap((int)settings.ActualWidth, (int)settings.ActualHeight,
+                        96, 96, PixelFormats.Pbgra32);
+                    windowImage.Render(settings);
+                    Point position = preview.TranslatePoint(new Point(), settings);
+                    var scaled = preview.LayoutTransform.TransformBounds(new Rect(preview.RenderSize));
+                    var frame = new CroppedBitmap(windowImage, new Int32Rect((int)position.X, (int)position.Y,
+                        (int)scaled.Width, (int)scaled.Height));
+                    drawing.DrawImage(frame, new Rect(width * (int)model, height * i, width, height));
+                }
+            }
+        }
+        SaveImage(gallery, width * modelNames.Length, height * pose.Items.Count, "pet-appearance-smoke.png");
+        size.Value = 163;
+
+        character.SelectedValue = PetCharacter.Krosh;
+        name.Text = "  Снежок  ";
+        if (previewName.Text != "Снежок" || store.Load() != initial)
+            throw new InvalidOperationException("The preview name must update before saving the settings.");
+        pose.SelectedIndex = 0;
+        settings.UpdateLayout();
+        SaveImage(settings, (int)settings.ActualWidth, (int)settings.ActualHeight, "pet-size-smoke.png");
+        var apply = settings.FindName("ApplyButton") as Button ?? throw new InvalidOperationException("Missing apply button.");
+        apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        settings.Close();
+
+        var saved = store.Load();
+        if (saved.Character != PetCharacter.Krosh || saved.Name != "Снежок" || saved.Coat != CatCoat.Ginger ||
+            saved.SizePercent != 163)
+            throw new InvalidOperationException("The model, nickname or custom size did not survive reloading.");
+        Console.WriteLine("PASS WPF model selection, previews, nickname and legacy settings");
+        return saved;
+    }
+
+    private static void CheckCustomAvatar(string root, CatWindow desktopPet)
+    {
+        string folder = Path.Combine(root, "custom-avatar");
+        Directory.CreateDirectory(folder);
+        string path = Path.Combine(folder, "settings.json");
+        var store = new SettingsStore(path);
+        string source = Path.Combine(root, "avatar-source.png");
+        var pixels = new byte[8 * 8 * 4];
+        pixels[(2 * 8 + 1) * 4 + 3] = 128;
+        pixels[(5 * 8 + 6) * 4 + 3] = 255;
+        var original = BitmapSource.Create(8, 8, 96, 96, PixelFormats.Bgra32, null, pixels, 8 * 4);
+        CustomAvatarImage.SavePng(original, source);
+
+        var settings = new SettingsWindow(store.Load(), store.Save);
+        settings.Show();
+        var choice = (ComboBox)settings.FindName("CharacterChoice");
+        var apply = (Button)settings.FindName("ApplyButton");
+        choice.SelectedValue = PetCharacter.Custom;
+        if (apply.IsEnabled)
+            throw new InvalidOperationException("An empty custom character must not be applied.");
+
+        settings.ImportAvatar(source);
+        File.Delete(source);
+        var sprite = (CatSprite)settings.FindName("Preview");
+        var image = (Image)sprite.FindName("CustomImage");
+        var face = (Canvas)sprite.FindName("BuiltInFace");
+        if (image.Source is not BitmapSource { PixelWidth: 6, PixelHeight: 4 } chosen || !apply.IsEnabled ||
+            face.IsVisible || File.Exists(path) || Directory.GetFiles(folder, "*.png").Length != 0)
+            throw new InvalidOperationException("A transparent import must crop and preview without saving.");
+        File.WriteAllText(source, "This is not a PNG.");
+        settings.ImportAvatar(source);
+        if (!ReferenceEquals(image.Source, chosen))
+            throw new InvalidOperationException("A corrupt replacement must keep the previous image.");
+
+        ((Slider)settings.FindName("SizeSlider")).Value = 187;
+        Click(settings, "ApplyButton");
+        var saved = new SettingsStore(path).Load();
+        if (saved.Character != PetCharacter.Custom || saved.CustomAvatar is null || saved.CustomAvatarId is null)
+            throw new InvalidOperationException("The imported image must survive reloading without its source file.");
+        var savedPixels = new byte[6 * 4 * 4];
+        saved.CustomAvatar.CopyPixels(savedPixels, 6 * 4, 0);
+        if (savedPixels[3] != 128 || savedPixels[7] != 0 || savedPixels[^1] != 255)
+            throw new InvalidOperationException("Transparent and semi-transparent pixels were not preserved.");
+
+        desktopPet.ApplyAppearance(saved);
+        desktopPet.Show();
+        var desktopSprite = (CatSprite)desktopPet.FindName("Sprite");
+        var desktopImage = (Image)desktopSprite.FindName("CustomImage");
+        var tap = (TranslateTransform)desktopSprite.FindName("AvatarTap");
+        if (desktopSprite.LayoutTransform is not ScaleTransform { ScaleX: 1.87, ScaleY: 1.87 } ||
+            Math.Abs(desktopPet.ActualWidth - desktopSprite.Width * 1.87) > 2)
+            throw new InvalidOperationException("The desktop avatar did not use the precise size with its proportions intact.");
+        desktopPet.Tap(left: true);
+        if (!desktopImage.IsVisible || !tap.HasAnimatedProperties)
+            throw new InvalidOperationException("The desktop avatar must render the imported image and react to taps.");
+        desktopPet.SetExpanded(false, animate: false);
+        desktopPet.Tap(left: false);
+        if (!desktopImage.IsVisible || tap.HasAnimatedProperties)
+            throw new InvalidOperationException("The desktop avatar must stop tapping when it peeks.");
+        desktopPet.Hide();
+
+        choice.SelectedValue = PetCharacter.Barash;
+        Click(settings, "ApplyButton");
+        settings.Close();
+        var dormant = new SettingsStore(path).Load();
+        if (dormant.Character != PetCharacter.Barash || dormant.CustomAvatar is null)
+            throw new InvalidOperationException("Switching models must keep the imported image available.");
+
+        var reopened = new SettingsWindow(dormant, store.Save);
+        reopened.Show();
+        ((ComboBox)reopened.FindName("CharacterChoice")).SelectedValue = PetCharacter.Custom;
+        CustomAvatarImage.SavePng(original, source);
+        reopened.ImportAvatar(source);
+        Click(reopened, "ApplyButton");
+        string onlyAvatar = Directory.GetFiles(folder, "*.png").Single();
+        if (new SettingsStore(path).Load().CustomAvatarId == saved.CustomAvatarId)
+            throw new InvalidOperationException("Replacing the image must discard the previous local copy.");
+
+        File.Delete(onlyAvatar);
+        var fallback = new SettingsStore(path).Load();
+        if (fallback.Character != PetCharacter.Cat || fallback.CustomAvatar is not null)
+            throw new InvalidOperationException("A missing local avatar must fall back to a built-in model.");
+
+        Click(reopened, "ApplyButton");
+        Click(reopened, "RemoveAvatarButton");
+        Click(reopened, "ApplyButton");
+        reopened.Close();
+        if (store.Load().CustomAvatarId is not null || Directory.GetFiles(folder, "*.png").Length != 0)
+            throw new InvalidOperationException("Removing a custom avatar must clear the saved image.");
+        Console.WriteLine("PASS WPF custom PNG preview, preserved alpha, replacement, deletion and reload");
+    }
+
+    private static void SaveImage(Visual visual, int width, int height, string name)
+    {
+        var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(visual);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        Directory.CreateDirectory("obj");
+        using var output = File.Create(Path.Combine("obj", name));
+        encoder.Save(output);
+    }
 }

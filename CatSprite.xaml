@@ -26,9 +26,9 @@
                                 <Pen Brush="{StaticResource Ink}" Thickness="3" LineJoin="Round" />
                             </GeometryDrawing.Pen>
                         </GeometryDrawing>
-                        <GeometryDrawing Brush="{StaticResource Pads}"
+                        <GeometryDrawing Brush="{DynamicResource LimbPads}"
                                          Geometry="M 14,29 C 14,23 18,19 24,19 C 30,19 33,25 34,30 C 35,35 30,38 24,38 C 18,38 13,35 14,29 Z" />
-                        <GeometryDrawing Brush="{StaticResource Pads}">
+                        <GeometryDrawing Brush="{DynamicResource LimbPads}">
                             <GeometryDrawing.Geometry>
                                 <GeometryGroup>
                                     <EllipseGeometry Center="10,19" RadiusX="3.1" RadiusY="3.8" />
@@ -53,7 +53,7 @@
                         </GeometryDrawing>
                         <GeometryDrawing Geometry="M 31,6 Q 35,9 35,13 M 39,10 Q 42,13 42,16">
                             <GeometryDrawing.Pen>
-                                <Pen Brush="{StaticResource Blush}" Thickness="2" StartLineCap="Round" EndLineCap="Round" />
+                                <Pen Brush="{DynamicResource LimbCreases}" Thickness="2" StartLineCap="Round" EndLineCap="Round" />
                             </GeometryDrawing.Pen>
                         </GeometryDrawing>
                     </DrawingGroup>
@@ -69,7 +69,7 @@
                                 <Pen Brush="{StaticResource Ink}" Thickness="3.2" LineJoin="Round" />
                             </GeometryDrawing.Pen>
                         </GeometryDrawing>
-                        <GeometryDrawing Brush="{StaticResource Pads}">
+                        <GeometryDrawing Brush="{DynamicResource LimbPads}">
                             <GeometryDrawing.Geometry>
                                 <GeometryGroup>
                                     <EllipseGeometry Center="26,16" RadiusX="8" RadiusY="6.8" />
@@ -82,6 +82,8 @@
                     </DrawingGroup>
                 </DrawingImage.Drawing>
             </DrawingImage>
+            <SolidColorBrush x:Key="LimbPads" Color="#FA9E9F" />
+            <SolidColorBrush x:Key="LimbCreases" Color="#F9C6C4" />
         </Canvas.Resources>
 
         <Canvas x:Name="Body">
@@ -91,23 +93,92 @@
                     <ScaleTransform ScaleX="0.9" ScaleY="0.9" />
                     <TranslateTransform x:Name="BodyPosition" Y="24" />
                     <TranslateTransform x:Name="Breath" />
+                    <TranslateTransform x:Name="AvatarTap" />
                 </TransformGroup>
             </Canvas.RenderTransform>
 
-            <!-- Curled tail and wide, low head. -->
-            <Path Data="M 134,139 C 153,137 159,123 155,114 C 152,108 155,102 161,103 C 171,103 176,118 171,130 C 167,142 157,148 145,150 Z"
-                  Fill="{DynamicResource Lavender}" Stroke="{StaticResource Ink}" StrokeThickness="3.2" />
-            <Path Data="M 41,87 Q 40,61 49,49 Q 55,42 72,66
-                       C 84,62 102,60 117,65 Q 131,41 138,44 Q 148,49 150,79
-                       C 162,89 166,104 160,119 C 154,136 131,148 94,148
-                       C 52,148 29,138 24,119 C 20,107 25,95 41,87 Z"
-                  Fill="{DynamicResource Fur}" Stroke="{StaticResource Ink}" StrokeThickness="3.4" />
-            <Path Data="M 117,67 Q 131,44 138,46 Q 146,53 148,80 Q 155,86 157,92
-                       C 149,86 143,87 137,88 C 127,90 119,80 117,67 Z"
-                  Fill="{DynamicResource Lavender}" />
-            <Path Data="M 47,79 Q 47,61 52,55 Q 56,52 66,68 Q 56,72 47,79 Z
-                       M 124,67 Q 133,50 137,52 Q 142,54 144,76 Q 135,70 124,67 Z"
-                  Fill="{StaticResource Pads}" />
+            <Image x:Name="CustomImage" Visibility="Collapsed" />
+            <Canvas x:Name="CatModel">
+                <Path Data="M 134,139 C 153,137 159,123 155,114 C 152,108 155,102 161,103 C 171,103 176,118 171,130 C 167,142 157,148 145,150 Z"
+                      Fill="{DynamicResource Lavender}" Stroke="{StaticResource Ink}" StrokeThickness="3.2" />
+                <Path Data="M 41,87 Q 40,61 49,49 Q 55,42 72,66
+                            C 84,62 102,60 117,65 Q 131,41 138,44 Q 148,49 150,79
+                            C 162,89 166,104 160,119 C 154,136 131,148 94,148
+                            C 52,148 29,138 24,119 C 20,107 25,95 41,87 Z"
+                      Fill="{DynamicResource Fur}" Stroke="{StaticResource Ink}" StrokeThickness="3.4" />
+                <Path Data="M 117,67 Q 131,44 138,46 Q 146,53 148,80 Q 155,86 157,92
+                            C 149,86 143,87 137,88 C 127,90 119,80 117,67 Z"
+                      Fill="{DynamicResource Lavender}" />
+                <Path Data="M 47,79 Q 47,61 52,55 Q 56,52 66,68 Q 56,72 47,79 Z
+                            M 124,67 Q 133,50 137,52 Q 142,54 144,76 Q 135,70 124,67 Z"
+                      Fill="{StaticResource Pads}" />
+                <Ellipse Canvas.Left="57" Canvas.Top="107" Width="16" Height="9" Fill="{StaticResource Blush}" />
+                <Ellipse Canvas.Left="115" Canvas.Top="107" Width="16" Height="9" Fill="{StaticResource Blush}" />
+                <Ellipse Canvas.Left="91" Canvas.Top="102" Width="6" Height="3.5" Fill="#D98899" />
+            </Canvas>
+
+            <Canvas x:Name="KroshModel" Visibility="Collapsed">
+                <Path Data="M 61,66 C 48,51 35,23 45,13 C 54,4 69,19 76,36 L 84,62 Z
+                            M 92,62 C 91,38 95,8 108,8 C 123,8 125,33 115,64 Z"
+                      Fill="#78D7F2" Stroke="{StaticResource Ink}" StrokeThickness="3.4" />
+                <Path Data="M 60,49 Q 45,24 51,22 Q 59,20 69,48 Z M 101,48 Q 101,17 109,17 Q 117,21 109,47 Z"
+                      Fill="#C2EEFF" />
+                <Ellipse Canvas.Left="32" Canvas.Top="47" Width="124" Height="108"
+                         Fill="#78D7F2" Stroke="{StaticResource Ink}" StrokeThickness="3.4" />
+                <Path Data="M 64,63 Q 52,67 47,79" Stroke="#BAEFFF" StrokeThickness="4" />
+                <Ellipse Canvas.Left="85" Canvas.Top="100" Width="18" Height="9" Fill="#F78FA5"
+                         Stroke="{StaticResource Ink}" StrokeThickness="1.7" />
+            </Canvas>
+
+            <Canvas x:Name="YozhikModel" Visibility="Collapsed">
+                <Path Data="M 36,121 L 22,103 L 33,92 L 23,73 L 44,69 L 41,48 L 63,53 L 69,32
+                            L 87,45 L 101,28 L 113,46 L 133,35 L 140,56 L 158,54 L 155,75
+                            L 169,82 L 158,100 L 166,116 L 149,132 L 135,148 L 53,149 Z"
+                      Fill="#854F9B" Stroke="{StaticResource Ink}" StrokeThickness="3.4" />
+                <Ellipse Canvas.Left="35" Canvas.Top="57" Width="118" Height="99"
+                         Fill="#E68AA8" Stroke="{StaticResource Ink}" StrokeThickness="3.4" />
+                <Path Data="M 50,97 L 59,96 M 90,97 Q 94,91 98,97 M 129,96 L 138,97"
+                      Stroke="#563A6C" StrokeThickness="3.8" />
+                <Ellipse Canvas.Left="58" Canvas.Top="82" Width="33" Height="29" Fill="#F7DBF9"
+                         Stroke="#563A6C" StrokeThickness="3.5" />
+                <Ellipse Canvas.Left="97" Canvas.Top="82" Width="33" Height="29" Fill="#F7DBF9"
+                         Stroke="#563A6C" StrokeThickness="3.5" />
+                <Ellipse Canvas.Left="88" Canvas.Top="104" Width="12" Height="6" Fill="#B84681" />
+            </Canvas>
+
+            <Canvas x:Name="NyushaModel" Visibility="Collapsed">
+                <Path Data="M 45,78 Q 27,72 29,53 Q 47,48 62,62 Z M 127,62 Q 142,48 159,53 Q 161,72 143,79 Z"
+                      Fill="#F8B5C5" Stroke="{StaticResource Ink}" StrokeThickness="3.4" />
+                <Ellipse Canvas.Left="33" Canvas.Top="48" Width="122" Height="108"
+                         Fill="#F8B5C5" Stroke="{StaticResource Ink}" StrokeThickness="3.4" />
+                <Path Data="M 54,62 Q 73,47 86,49 Q 81,38 89,34 Q 83,24 94,18 Q 85,12 91,4
+                            Q 103,8 106,18 Q 115,28 104,37 Q 112,42 106,50 Q 123,49 135,63
+                            Q 109,72 94,59 Q 80,72 54,62 Z"
+                      Fill="#DC597B" Stroke="{StaticResource Ink}" StrokeThickness="2.8" />
+                <Path Data="M 74,96 L 68,91 M 113,96 L 119,91" Stroke="#A64C68" StrokeThickness="2" />
+                <Path Data="M 56,106 Q 61,100 66,106 Q 73,102 75,108 Q 75,113 68,117 Q 58,113 56,106 Z
+                            M 113,108 Q 115,102 122,106 Q 127,100 132,106 Q 130,113 120,117 Q 113,113 113,108 Z"
+                      Fill="#EC829E" />
+                <Ellipse Canvas.Left="82" Canvas.Top="98" Width="24" Height="14" Fill="#F28AA7"
+                         Stroke="#B35174" StrokeThickness="1.7" />
+                <Ellipse Canvas.Left="88" Canvas.Top="103" Width="3.5" Height="4.5" Fill="#A65070" />
+                <Ellipse Canvas.Left="97" Canvas.Top="103" Width="3.5" Height="4.5" Fill="#A65070" />
+            </Canvas>
+
+            <Canvas x:Name="BarashModel" Visibility="Collapsed">
+                <Path Data="M 64,76 C 49,77 32,70 32,55 C 32,38 55,32 66,44 C 74,54 67,63 60,64
+                            C 52,65 49,56 55,53 M 124,76 C 139,77 156,70 156,55 C 156,38 133,32 122,44
+                            C 114,54 121,63 128,64 C 136,65 139,56 133,53"
+                      Fill="#B481C9" Stroke="{StaticResource Ink}" StrokeThickness="3" />
+                <Path Data="M 45,79 Q 44,63 61,62 Q 66,49 81,52 Q 94,43 107,52 Q 122,49 129,62
+                            Q 145,62 144,78 Q 155,83 150,97 Q 161,108 151,120 Q 152,135 137,139
+                            Q 127,155 111,151 Q 95,160 80,151 Q 64,155 53,141 Q 38,136 39,122
+                            Q 27,109 37,97 Q 33,85 45,79 Z"
+                      Fill="#CBAAE4" Stroke="{StaticResource Ink}" StrokeThickness="3.4" />
+                <Path Data="M 65,71 Q 70,65 76,69 Q 82,61 90,66 M 104,65 Q 114,62 118,70 M 49,89 Q 47,95 51,99"
+                      Stroke="#AD82CC" StrokeThickness="2.5" />
+                <Path Data="M 87,102 Q 94,98 101,102 Q 98,107 94,107 Q 90,107 87,102 Z" Fill="#90598F" />
+            </Canvas>
 
             <Canvas x:Name="Bow" Visibility="Collapsed">
                 <Path Data="M 57,64 Q 40,62 43,54 Q 45,48 58,57 Q 67,42 73,47 Q 79,52 64,61 Q 63,65 57,64 Z"
@@ -123,29 +194,38 @@
                       Fill="#ABC2E0" Stroke="{StaticResource Ink}" StrokeThickness="2.5" />
             </Canvas>
 
-            <Ellipse Canvas.Left="57" Canvas.Top="107" Width="16" Height="9" Fill="{StaticResource Blush}" />
-            <Ellipse Canvas.Left="115" Canvas.Top="107" Width="16" Height="9" Fill="{StaticResource Blush}" />
-            <Canvas x:Name="OpenEyes">
-                <Ellipse Canvas.Left="70" Canvas.Top="95" Width="9" Height="10" Fill="{StaticResource Ink}" />
-                <Ellipse Canvas.Left="109" Canvas.Top="95" Width="9" Height="10" Fill="{StaticResource Ink}" />
-                <Ellipse Canvas.Left="72" Canvas.Top="96.5" Width="2.6" Height="2.6" Fill="{DynamicResource Fur}" />
-                <Ellipse Canvas.Left="111" Canvas.Top="96.5" Width="2.6" Height="2.6" Fill="{DynamicResource Fur}" />
+            <Canvas x:Name="BuiltInFace">
+                <Canvas x:Name="OpenEyes">
+                    <Canvas x:Name="RoundEyeWhites" Visibility="Collapsed">
+                        <Ellipse Canvas.Left="65" Canvas.Top="86" Width="19" Height="20" Fill="#FFFBF9" />
+                        <Ellipse Canvas.Left="104" Canvas.Top="86" Width="19" Height="20" Fill="#FFFBF9" />
+                    </Canvas>
+                    <Ellipse Canvas.Left="70" Canvas.Top="95" Width="9" Height="10" Fill="{StaticResource Ink}" />
+                    <Ellipse Canvas.Left="109" Canvas.Top="95" Width="9" Height="10" Fill="{StaticResource Ink}" />
+                    <Ellipse Canvas.Left="72" Canvas.Top="96.5" Width="2.6" Height="2.6" Fill="{DynamicResource Fur}" />
+                    <Ellipse Canvas.Left="111" Canvas.Top="96.5" Width="2.6" Height="2.6" Fill="{DynamicResource Fur}" />
+                </Canvas>
+                <Path x:Name="ClosedEyes" Visibility="Collapsed"
+                      Data="M 70,100 Q 74.5,105 79,100 M 109,100 Q 113.5,105 118,100"
+                      Stroke="{StaticResource Ink}" StrokeThickness="2.4" />
+                <Canvas x:Name="Smile">
+                    <Path x:Name="SmileLine" Data="M 84,108 Q 88,115 94,108 Q 100,115 104,108"
+                          Stroke="{StaticResource Ink}" StrokeThickness="2.5" />
+                    <Path x:Name="RoundSmile" Visibility="Collapsed" Data="M 84,112 Q 94,121 104,112"
+                          Stroke="{StaticResource Ink}" StrokeThickness="2.5" />
+                    <Path x:Name="KroshTeeth" Visibility="Collapsed" Data="M 89,115 L 99,115 L 98,121 L 90,121 Z M 94,116 L 94,120"
+                          Fill="#FFFBF9" Stroke="{StaticResource Ink}" StrokeThickness="1.3" />
+                </Canvas>
+                <Ellipse x:Name="MeowMouth" Visibility="Collapsed" Canvas.Left="90" Canvas.Top="107"
+                         Width="8" Height="10" Fill="#D98899" Stroke="{StaticResource Ink}" StrokeThickness="1.8"
+                         RenderTransformOrigin="0.5,0.2">
+                    <Ellipse.RenderTransform>
+                        <ScaleTransform x:Name="MeowOpening" />
+                    </Ellipse.RenderTransform>
+                </Ellipse>
+                <Path x:Name="SleepMouth" Visibility="Collapsed" Data="M 90,110 Q 94,108 98,110"
+                      Stroke="{StaticResource Ink}" StrokeThickness="2" />
             </Canvas>
-            <Path x:Name="ClosedEyes" Visibility="Collapsed"
-                  Data="M 70,100 Q 74.5,105 79,100 M 109,100 Q 113.5,105 118,100"
-                  Stroke="{StaticResource Ink}" StrokeThickness="2.4" />
-            <Ellipse Canvas.Left="91" Canvas.Top="102" Width="6" Height="3.5" Fill="#D98899" />
-            <Path x:Name="Smile" Data="M 84,108 Q 88,115 94,108 Q 100,115 104,108"
-                  Stroke="{StaticResource Ink}" StrokeThickness="2.5" />
-            <Ellipse x:Name="MeowMouth" Visibility="Collapsed" Canvas.Left="90" Canvas.Top="107"
-                     Width="8" Height="10" Fill="#D98899" Stroke="{StaticResource Ink}" StrokeThickness="1.8"
-                     RenderTransformOrigin="0.5,0.2">
-                <Ellipse.RenderTransform>
-                    <ScaleTransform x:Name="MeowOpening" />
-                </Ellipse.RenderTransform>
-            </Ellipse>
-            <Path x:Name="SleepMouth" Visibility="Collapsed" Data="M 90,110 Q 94,108 98,110"
-                  Stroke="{StaticResource Ink}" StrokeThickness="2" />
 
             <Canvas x:Name="TapPaws">
                 <Canvas.RenderTransform>

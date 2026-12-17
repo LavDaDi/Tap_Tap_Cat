@@ -19,12 +19,14 @@ internal sealed class AssistantHost : IDisposable
     private readonly Action<string> notify;
     private readonly CancellationTokenSource life = new();
     private AssistantWindow? window;
+    private string petName;
     private bool recording;
     private string? hotkeyError;
 
-    internal AssistantHost(CatWindow cat, Action<string> notify)
+    internal AssistantHost(CatWindow cat, Action<string> notify, string petName)
     {
         this.notify = notify;
+        this.petName = petName;
         store = AssistantStore.ForCurrentUser();
         models = new AssistantModels(http);
         google = new AssistantGoogle(http, store);
@@ -41,13 +43,22 @@ internal sealed class AssistantHost : IDisposable
 
     internal void Open()
     {
-        window ??= new AssistantWindow(store, runner, models, google, voice, hotkeys);
+        window ??= new AssistantWindow(store, runner, models, google, voice, hotkeys, petName);
         window.Present();
         if (hotkeyError is { } error)
         {
             window.SetVoiceState(error);
             hotkeyError = null;
         }
+    }
+
+    internal void SetPetName(string name)
+    {
+        if (petName == name)
+            return;
+
+        petName = name;
+        window?.SetPetName(name);
     }
 
     private void CheckReminders()
