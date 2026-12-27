@@ -555,6 +555,29 @@ sealed class FakeApi(ModelKind provider) : HttpMessageHandler
             throw new InvalidOperationException("Gemini must receive instructions and tool schemas.");
         if (declarations[0].GetProperty("name").GetString() == "connection_probe")
             return GeminiReply(GeminiCall("connection_probe", "probe", new { value = "ok" }));
+        if (declarations[0].GetProperty("name").GetString() == "find_project_files")
+        {
+            var history = root.GetProperty("contents");
+            if (history.GetArrayLength() == 1)
+                return GeminiReply(GeminiCall("search_project", "search", new { query = "project-marker" }));
+            if (history.GetArrayLength() == 3)
+            {
+                if (!body.Contains("first.cs") || !body.Contains("src/second.cs") || body.Contains("hidden.cs"))
+                    throw new InvalidOperationException("The project search must find both source files and skip generated folders.");
+                return GeminiReply(GeminiCall("read_project_file", "first", new { path = "first.cs" }),
+                    new { functionCall = new { name = "read_project_file", id = "second", args = new { path = "src/second.cs" } } });
+            }
+            if (!body.Contains("project-marker-1") || !body.Contains("project-marker-2"))
+                throw new InvalidOperationException("Both source files must be read.");
+            return GeminiReply(GeminiCall("propose_project_edits", "project-edit", new
+            {
+                changes = new[]
+                {
+                    new { path = "first.cs", content = "// project-marker-1 updated\n" },
+                    new { path = "src/second.cs", content = "// project-marker-2 updated\n" }
+                }
+            }));
+        }
         if (declarations[0].GetProperty("name").GetString() == "propose_file_edit")
         {
             using var input = JsonDocument.Parse(root.GetProperty("contents")[0].GetProperty("parts")[0].GetProperty("text").GetString()!);

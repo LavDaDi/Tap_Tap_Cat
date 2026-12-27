@@ -262,6 +262,7 @@ public partial class AssistantWindow : Window
         deletionTarget = null;
         attachments.Clear();
         newChatEditablePath = null;
+        newChatEditProject = false;
         newChatFilePreferences = new();
         Prompt.Clear();
         Refresh();
@@ -333,8 +334,8 @@ public partial class AssistantWindow : Window
             ResumeButton.Content = L("Продолжить", "Resume");
         AttachmentNames.Text = string.Join(" · ", attachments.Select(Path.GetFileName));
         DataNotice.Text = AssistantModels.CloudName(options.Kind) is { } provider
-            ? L($"{provider} получит сообщения, текст выбранного файла и прочитанных вложений, а также результаты инструментов.",
-                $"{provider} receives messages, the selected file text, extracted attachment text, and tool results.")
+            ? L($"{provider} получит сообщения, текст прочитанных файлов и вложений, а также результаты инструментов.",
+                $"{provider} receives messages, text from files and attachments it reads, and tool results.")
             : "";
         TranscriptScroll.ScrollToEnd();
     }
@@ -427,6 +428,7 @@ public partial class AssistantWindow : Window
             return;
 
         filePreviews.Remove(target.Id);
+        projectPreviews.Remove(target.Id);
         changingSelection = true;
         history.Remove(target);
         Jobs.Items.Refresh();
@@ -517,6 +519,7 @@ public partial class AssistantWindow : Window
         if (selected is not null)
             return;
         job.EditablePath = newChatEditablePath;
+        job.EditProject = newChatEditProject;
         job.FilePreferences = newChatFilePreferences;
         selected = job;
         history.Insert(0, job);
@@ -525,6 +528,7 @@ public partial class AssistantWindow : Window
         Jobs.SelectedItem = job;
         changingSelection = false;
         newChatEditablePath = null;
+        newChatEditProject = false;
         newChatFilePreferences = new();
     }
 

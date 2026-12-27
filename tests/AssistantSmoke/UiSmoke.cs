@@ -139,6 +139,7 @@ internal static class UiSmoke
                     setup.Close();
                     Console.WriteLine("PASS WPF separate cloud defaults and automatic Ollama model selection and connection");
                     await CheckFileEditAsync(window, root, store, chatApi);
+                    await CheckProjectAsync(window, root, store);
                     CheckMarkdown();
 
                     window.UpdateLayout();
@@ -263,6 +264,57 @@ internal static class UiSmoke
             throw new InvalidOperationException("A legacy backup belongs to its edit card, earlier than the user's next message.");
         Console.WriteLine("PASS WPF file selection, chat preview, discard, and approved write");
         Console.WriteLine("PASS WPF auto-apply, optional temp backups, and scoped defaults");
+    }
+
+    private static async Task CheckProjectAsync(AssistantWindow window, string root, AssistantStore store)
+    {
+        string project = Path.Combine(root, "project");
+        Directory.CreateDirectory(Path.Combine(project, "src"));
+        Directory.CreateDirectory(Path.Combine(project, "obj"));
+        string first = Path.Combine(project, "first.cs");
+        string second = Path.Combine(project, "src", "second.cs");
+        File.WriteAllText(Path.Combine(project, "obj", "hidden.cs"), "// project-marker generated\n");
+        File.WriteAllText(first, "// project-marker-1\n");
+        File.WriteAllText(second, "// project-marker-2\n");
+        var index = new AssistantProject(project, default);
+        bool outsideRejected = false;
+        try { index.Read("../preview.md"); }
+        catch (ArgumentException) { outsideRejected = true; }
+        if (!outsideRejected)
+            throw new InvalidOperationException("Project reads must be confined to indexed paths.");
+
+        Click(window, "NewButton");
+        window.SetEditableFile(project, project: true);
+        async Task Request()
+        {
+            ((TextBox)window.FindName("Prompt")).Text = "Update both project markers.";
+            Click(window, "SendButton");
+            var send = (Button)window.FindName("SendButton");
+            for (int attempt = 0; !send.IsEnabled && attempt < 150; attempt++)
+                await Task.Delay(20);
+            if (!send.IsEnabled || store.LoadJobs().First().Status != JobStatus.Done)
+                throw new InvalidOperationException("Project request failed: " + store.LoadJobs().First().Turns.Last().Text);
+        }
+        await Request();
+        var changes = (ItemsControl)window.FindName("ProjectChanges");
+        if (changes.Items.Count != 2 || changes.Items.OfType<ProjectChange>().Any(change => !change.Diff.Contains("updated")) ||
+            File.ReadAllText(first).Contains("updated") || File.ReadAllText(second).Contains("updated"))
+            throw new InvalidOperationException("Review must show both diffs without writing the files.");
+
+        File.AppendAllText(second, "// external change\n");
+        Click(window, "ApplyProjectButton");
+        if (File.ReadAllText(first).Contains("updated") || !File.ReadAllText(second).Contains("external change"))
+            throw new InvalidOperationException("A stale file must block application of the whole change set.");
+
+        var autoApply = (CheckBox)window.FindName("AutoApplyFileEdits");
+        autoApply.IsChecked = true;
+        autoApply.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+        await Request();
+        if (!File.ReadAllText(first).Contains("updated") || !File.ReadAllText(second).Contains("updated") ||
+            changes.Items.Count != 0 || store.LoadJobs().First().Turns.Count(turn => turn.FileEdit is not null) != 2 ||
+            Directory.GetFiles(Path.Combine(project, "temp"), "*.bak").Length != 2)
+            throw new InvalidOperationException("Auto-apply must save both files and keep review cards and project backups.");
+        Console.WriteLine("PASS WPF project search, multiple diffs, stale-set protection and auto-apply");
     }
 
     private static void CheckMarkdown()

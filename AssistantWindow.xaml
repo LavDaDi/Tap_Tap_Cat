@@ -92,7 +92,7 @@
                         </Viewbox>
                     </Button>
                     <StackPanel Orientation="Horizontal" Margin="0,0,7,5">
-                        <Button x:Name="EditFileButton" Click="EditFile" AutomationProperties.Name="{Binding Content, RelativeSource={RelativeSource Self}}" />
+                        <Button x:Name="EditFileButton" Click="ChooseProject" AutomationProperties.Name="{Binding Content, RelativeSource={RelativeSource Self}}" />
                         <Button x:Name="ClearEditFileButton" Click="ClearEditFile" Content="×" Padding="8,4" Margin="3,0,0,0" />
                     </StackPanel>
                     <Button x:Name="ClearButton" Click="ClearFiles" Margin="0,0,7,5" />
@@ -165,6 +165,22 @@
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
                     <StackPanel x:Name="ResultButtons" />
+                    <StackPanel x:Name="ProjectPreviewPanel" Visibility="Collapsed" Margin="0,0,6,8">
+                        <ItemsControl x:Name="ProjectChanges">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Expander Header="{Binding RelativePath}" IsExpanded="True" Margin="0,0,0,5">
+                                        <TextBox Text="{Binding Diff, Mode=OneWay}" IsReadOnly="True" FontFamily="Consolas"
+                                                 TextWrapping="NoWrap" MaxHeight="220" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" />
+                                    </Expander>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <WrapPanel>
+                            <Button x:Name="ApplyProjectButton" Click="ApplyProject" Style="{StaticResource Primary}" Margin="0,0,6,0" />
+                            <Button x:Name="DeclineProjectButton" Click="DeclineProject" />
+                        </WrapPanel>
+                    </StackPanel>
                     <StackPanel x:Name="ReminderChoices" />
                     <Expander x:Name="TaskDetails" Visibility="Collapsed" Margin="0,0,6,8">
                         <ItemsControl x:Name="TaskSteps" Margin="18,5,0,0">

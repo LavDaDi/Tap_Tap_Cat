@@ -56,7 +56,22 @@ internal sealed class EditableFile
         return NormalizeLineEndings(proposed);
     }
 
-    internal string? Apply(string approved, bool createBackup)
+    internal void VerifyUnchanged()
+    {
+        using var current = Open(Path);
+        if (!ReadBytes(current).AsSpan().SequenceEqual(original))
+            throw new StaleFileEditException();
+        if ((File.GetAttributes(Path) & FileAttributes.ReadOnly) != 0)
+            throw new IOException(L("Файл доступен только для чтения.", "The file is read-only."));
+    }
+
+    internal void Revert(string applied)
+    {
+        byte[] expected = encoding.GetPreamble().Concat(encoding.GetBytes(applied.Replace("\n", lineEnding))).ToArray();
+        new EditableFile(Path, expected, encoding, applied, lineEnding).Apply(Text, createBackup: false);
+    }
+
+    internal string? Apply(string approved, bool createBackup, string? backupRoot = null)
     {
         string updated = Prepare(approved);
         if (updated != approved || updated == Text)
@@ -72,7 +87,7 @@ internal sealed class EditableFile
         string? backup = null;
         if (createBackup)
         {
-            string backupDirectory = System.IO.Path.Combine(directory, "temp");
+            string backupDirectory = System.IO.Path.Combine(backupRoot ?? directory, "temp");
             Directory.CreateDirectory(backupDirectory);
             RejectReparsePoints(backupDirectory);
             backup = System.IO.Path.Combine(backupDirectory, $"TapTapCat-{id}.bak");
@@ -110,7 +125,7 @@ internal sealed class EditableFile
         return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
     }
 
-    private static void RejectReparsePoints(string path)
+    internal static void RejectReparsePoints(string path)
     {
         for (string? entry = path; entry is not null; entry = System.IO.Path.GetDirectoryName(entry))
         {

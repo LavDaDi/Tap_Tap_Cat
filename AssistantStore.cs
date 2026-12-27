@@ -37,6 +37,7 @@ internal sealed class AssistantJob
     public bool ExternalInProgress { get; set; }
     public bool ChoosingReminder { get; set; }
     public string? EditablePath { get; set; }
+    public bool EditProject { get; set; }
     public FileEditPreferences FilePreferences { get; set; } = new();
 }
 

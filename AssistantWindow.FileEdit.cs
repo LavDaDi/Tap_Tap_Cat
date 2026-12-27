@@ -8,7 +8,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
-using Microsoft.Win32;
 
 namespace TapTapCat;
 
@@ -25,8 +24,10 @@ public partial class AssistantWindow
 
     private readonly Dictionary<string, FilePreview> filePreviews = [];
     private string? newChatEditablePath;
+    private bool newChatEditProject;
     private FileEditPreferences newChatFilePreferences = new();
     private string? EditablePath => selected is null ? newChatEditablePath : selected.EditablePath;
+    private bool EditProject => selected?.EditProject ?? newChatEditProject;
 
     private static string? LegacyBackup(string step)
     {
@@ -59,34 +60,23 @@ public partial class AssistantWindow
         return lines.ToArray();
     }
 
-    private void EditFile(object sender, RoutedEventArgs e)
+    internal void SetEditableFile(string? path, bool project = false)
     {
-        if (active is not null || Options.Kind == ModelKind.None)
-            return;
-        var picker = new OpenFileDialog
-        {
-            Title = L("Выбрать исходный текстовый файл", "Choose the original text file"),
-            Filter = L("Все файлы|*.*", "All files|*.*"),
-            CheckFileExists = true
-        };
-        if (picker.ShowDialog(this) == true)
-            SetEditableFile(picker.FileName);
-    }
-
-    internal void SetEditableFile(string? path)
-    {
-        if (active is not null || EditablePath == path)
+        if (active is not null || (EditablePath == path && EditProject == project))
             return;
         if (selected is { } job)
         {
             filePreviews.Remove(job.Id);
+            projectPreviews.Remove(job.Id);
             job.EditablePath = path;
+            job.EditProject = project;
             job.FilePreferences = new();
             runner.Record(job);
         }
         else
         {
             newChatEditablePath = path;
+            newChatEditProject = project;
             newChatFilePreferences = new();
         }
         Refresh();
@@ -112,13 +102,14 @@ public partial class AssistantWindow
     private void RefreshEditableFile(bool busy, ModelOptions options)
     {
         string? path = EditablePath;
-        string label = path is null ? L("Выбрать файл", "Select file") : ShortFileName(Path.GetFileName(path));
-        EditFileButton.Content = label;
+        EditFileButton.Content = path is null ? L("Папка проекта", "Project folder")
+            : ShortFileName(Path.GetFileName(Path.TrimEndingDirectorySeparator(path)));
         EditFileButton.ToolTip = path;
         EditFileButton.IsEnabled = !busy && options.Kind != ModelKind.None;
         ClearEditFileButton.Visibility = path is null ? Visibility.Collapsed : Visibility.Visible;
         ClearEditFileButton.IsEnabled = !busy;
-        var clearLabel = L("Убрать выбранный файл", "Clear selected file");
+        var clearLabel = EditProject ? L("Убрать выбранный проект", "Clear selected project")
+            : L("Убрать выбранный файл", "Clear selected file");
         ClearEditFileButton.ToolTip = clearLabel;
         AutomationProperties.SetName(ClearEditFileButton, clearLabel);
         TimerExample.Visibility = path is null ? Visibility.Visible : Visibility.Collapsed;
@@ -126,10 +117,14 @@ public partial class AssistantWindow
         FilePreferencesPanel.Visibility = path is null ? Visibility.Collapsed : Visibility.Visible;
         FilePreferencesPanel.IsEnabled = !busy;
         AutoApplyFileEdits.Content = L("Автоприменение", "Auto-apply edits");
-        AutoApplyFileEdits.ToolTip = L("Применять новые правки к этому файлу в этом чате", "Apply new edits to this file in this chat");
+        AutoApplyFileEdits.ToolTip = EditProject
+            ? L("Применять наборы правок к выбранному проекту в этом чате", "Apply change sets to the selected project in this chat")
+            : L("Применять новые правки к этому файлу в этом чате", "Apply new edits to this file in this chat");
         AutoApplyFileEdits.IsChecked = preferences.AutoApply;
         CreateFileBackup.Content = L("Резервная копия", "Create backup");
-        CreateFileBackup.ToolTip = L("Сохранять копию в папку temp рядом с исходником", "Save a backup in the temp folder beside the original");
+        CreateFileBackup.ToolTip = EditProject
+            ? L("Сохранять копии в папке temp в корне проекта", "Save backups in the temp folder at the project root")
+            : L("Сохранять копию в папку temp рядом с исходником", "Save a backup in the temp folder beside the original");
         CreateFileBackup.IsChecked = preferences.CreateBackup;
 
         FilePreview? preview = selected is { } job ? filePreviews.GetValueOrDefault(job.Id) : null;
@@ -150,6 +145,7 @@ public partial class AssistantWindow
         DeclineFileButton.Content = L("Отклонить", "Discard");
         ApplyFileButton.IsEnabled = !busy && !models.IsPaused;
         DeclineFileButton.IsEnabled = !busy;
+        RefreshProjectPreview(busy);
     }
 
     private static string ShortFileName(string name)
@@ -188,6 +184,11 @@ public partial class AssistantWindow
             runner.Record(job);
             try
             {
+                if (job.EditProject)
+                {
+                    await ProcessProjectRequestAsync(job, options, path, request, context, cancellation);
+                    return;
+                }
                 var original = EditableFile.Read(path);
                 var previous = filePreviews.GetValueOrDefault(job.Id);
                 string? draft = previous?.Original.Text == original.Text ? previous.Content : null;
