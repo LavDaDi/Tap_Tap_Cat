@@ -141,6 +141,7 @@ internal static class UiSmoke
                     Console.WriteLine("PASS WPF separate cloud defaults and automatic Ollama model selection and connection");
                     await CheckFileEditAsync(window, root, store, chatApi);
                     await CheckProjectAsync(window, root, store);
+                    await CheckCommandReviewAsync(window, root, store);
                     CheckMarkdown();
 
                     window.UpdateLayout();
@@ -183,8 +184,8 @@ internal static class UiSmoke
 
         var autoApply = (CheckBox)window.FindName("AutoApplyFileEdits");
         var createBackup = (CheckBox)window.FindName("CreateFileBackup");
-        if (autoApply.IsChecked != false || createBackup.IsChecked != true)
-            throw new InvalidOperationException("Automatic edits must be off and backups on for a newly selected file.");
+        if (autoApply.IsChecked != true || createBackup.IsChecked != true)
+            throw new InvalidOperationException("Automatic edits and backups must be on for a newly selected file.");
         foreach (var (request, before, proposal, apply, automatic, backupEnabled) in new[]
         {
             ("Add world.", "hello\n", "hello world\n", false, false, true),
@@ -257,12 +258,33 @@ internal static class UiSmoke
             throw new InvalidOperationException("Clearing the selected file must detach it from the chat.");
         if (api.Requests != 5 || Directory.GetFiles(root, "TapTapCat-*.bak").Length != 0 ||
             Directory.GetFiles(Path.Combine(root, "temp"), "TapTapCat-*.bak").Length != 3 ||
-            autoApply.IsChecked != false || createBackup.IsChecked != true)
+            autoApply.IsChecked != true || createBackup.IsChecked != true)
             throw new InvalidOperationException("Backups belong in temp and file preferences must reset after clearing the file.");
         var lines = ((ItemsControl)window.FindName("Transcript")).Items.OfType<AssistantWindow.ChatLine>().ToArray();
         if (lines[^2].FileEdit?.BackupPath != backup || lines[^2].FileEdit?.Diff is not null || !lines[^1].IsUser ||
             ((Expander)window.FindName("TaskDetails")).IsVisible)
             throw new InvalidOperationException("A legacy backup belongs to its edit card, earlier than the user's next message.");
+        legacy.Turns.Add(new("user", "Поставь таймер"));
+        legacy.Turns.Add(new("assistant", "", [new("legacy-timer", "set_timer", "{}")]));
+        legacy.Turns.Add(new("tool", "Таймер запущен", CallId: "legacy-timer"));
+        legacy.Turns.Add(new("assistant", "Готово"));
+        legacy.Steps.Add("Таймер");
+        legacy.Turns.Add(new("user", "Другое поручение"));
+        int nextRequest = legacy.Turns.Count - 1;
+        legacy.AddStep("Новая деталь");
+        legacy.Turns.Add(new("assistant", "Новый ответ"));
+        legacy.Turns.Add(new("user", "Просто вопрос"));
+        legacy.Turns.Add(new("assistant", "Последний ответ"));
+        window.SetEditableFile(path);
+        lines = ((ItemsControl)window.FindName("Transcript")).Items.OfType<AssistantWindow.ChatLine>().ToArray();
+        int timer = Array.FindIndex(lines, line => line.Details?.SequenceEqual(["Таймер"]) == true);
+        int newer = Array.FindIndex(lines, line => line.Details?.SequenceEqual(["Новая деталь"]) == true);
+        var stored = store.LoadJobs().Single(job => job.Id == legacy.Id);
+        if (timer < 1 || newer < 1 || lines[timer - 1].Text != "Готово" || lines[timer + 1].Text != "Другое поручение" ||
+            lines[newer - 1].Text != "Новый ответ" || lines[newer + 1].Text != "Просто вопрос" || lines[^1].HasDetails ||
+            stored.StepRequests.GetValueOrDefault(stored.Steps.Count - 1, -1) != nextRequest)
+            throw new InvalidOperationException("Both legacy and newly recorded details must stay with their own requests.");
+        Console.WriteLine("PASS WPF request details stay by their own response across later messages");
         Console.WriteLine("PASS WPF file selection, chat preview, discard, and approved write");
         Console.WriteLine("PASS WPF auto-apply, optional temp backups, and scoped defaults");
     }
@@ -286,6 +308,9 @@ internal static class UiSmoke
 
         Click(window, "NewButton");
         window.SetEditableFile(project, project: true);
+        var autoApply = (CheckBox)window.FindName("AutoApplyFileEdits");
+        autoApply.IsChecked = false;
+        autoApply.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
         async Task Request()
         {
             ((TextBox)window.FindName("Prompt")).Text = "Update both project markers.";
@@ -337,7 +362,6 @@ internal static class UiSmoke
         if (File.ReadAllText(first).Contains("updated") || !File.ReadAllText(second).Contains("external change"))
             throw new InvalidOperationException("A stale file must block application of the whole change set.");
 
-        var autoApply = (CheckBox)window.FindName("AutoApplyFileEdits");
         autoApply.IsChecked = true;
         autoApply.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
         await Request();
@@ -346,6 +370,59 @@ internal static class UiSmoke
             Directory.GetFiles(Path.Combine(project, "temp"), "*.bak").Length != 2)
             throw new InvalidOperationException("Auto-apply must save both files and keep review cards and project backups.");
         Console.WriteLine("PASS WPF project search, multiple diffs, stale-set protection and auto-apply");
+    }
+
+    private static async Task CheckCommandReviewAsync(AssistantWindow window, string root, AssistantStore store)
+    {
+        string project = Path.Combine(root, "project");
+        string marker = Path.Combine(project, "command-marker");
+        Click(window, "NewButton");
+        window.SetEditableFile(project, project: true);
+        var access = (ComboBox)window.FindName("CatAccessPicker");
+        var prompt = (TextBox)window.FindName("Prompt");
+        var send = (Button)window.FindName("SendButton");
+        var panel = (FrameworkElement)window.FindName("ApprovalPanel");
+        var review = (TextBox)window.FindName("ApprovalText");
+
+        async Task WaitFor(Func<bool> done)
+        {
+            for (int attempt = 0; !done() && attempt < 250; attempt++)
+                await Task.Delay(20);
+            if (!done())
+                throw new InvalidOperationException("Timed out waiting for the project command.");
+        }
+
+        if (access.SelectedIndex != 0)
+            throw new InvalidOperationException("A fresh installation must use careful access.");
+        foreach (var (mode, request, needsReview, allow) in new[]
+        {
+            (0, "Fix the command-marker workflow.", true, false),
+            (0, "Fix the command-marker workflow.", true, true),
+            (0, "Run `Set-Content command-marker ok`", false, true),
+            (1, "Fix the command-marker workflow.", false, true),
+            (1, "Fix the command-marker workflow, but ask me first.", true, false)
+        })
+        {
+            File.Delete(marker);
+            access.SelectedIndex = mode;
+            prompt.Text = request;
+            Click(window, "SendButton");
+            if (needsReview)
+            {
+                await WaitFor(() => panel.IsVisible);
+                if (File.Exists(marker) || !review.Text.Contains(project) || !review.Text.Contains("Set-Content command-marker ok"))
+                    throw new InvalidOperationException("Review must show the exact command and folder before execution.");
+                Click(window, allow ? "ApproveButton" : "DeclineButton");
+            }
+            await WaitFor(() => send.IsEnabled);
+            if (panel.IsVisible || File.Exists(marker) != allow ||
+                (allow && File.ReadAllText(marker).Trim() != "ok") ||
+                store.LoadJobs().First().Status != (allow ? JobStatus.Done : JobStatus.Waiting))
+                throw new InvalidOperationException("Command execution did not respect the access mode and confirmation.");
+        }
+        if (store.ReadSetting("catAccess", CatAccess.Careful) != CatAccess.Dangerous)
+            throw new InvalidOperationException("The selected access mode must persist.");
+        Console.WriteLine("PASS WPF project command review, denial, direct authorization and saved access mode");
     }
 
     private static void CheckMarkdown()

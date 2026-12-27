@@ -14,7 +14,8 @@ internal sealed record ModelOptions(ModelKind Kind = ModelKind.None, string Mode
 internal sealed record JobFile(string Name, string Path);
 internal sealed record ToolCall(string Id, string Name, string Arguments);
 internal sealed record SavedFileEdit(string? Path, string? Diff, string? BackupPath);
-internal sealed record FileEditPreferences(bool AutoApply = false, bool CreateBackup = true);
+internal sealed record FileEditPreferences(bool AutoApply = true, bool CreateBackup = true);
+internal enum CatAccess { Careful, Dangerous }
 internal sealed record ChatTurn(string Role, string Text, ToolCall[]? Calls = null, string? CallId = null,
     JsonElement[]? OpenAIItems = null, JsonElement[]? GeminiParts = null, string? GeminiModel = null,
     SavedFileEdit? FileEdit = null);
@@ -32,6 +33,7 @@ internal sealed class AssistantJob
     public List<string> Links { get; init; } = [];
     public List<ChatTurn> Turns { get; init; } = [];
     public List<string> Steps { get; init; } = [];
+    public Dictionary<int, int> StepRequests { get; init; } = [];
     public ToolCall? Pending { get; set; }
     public string? ApprovalConnection { get; set; }
     public bool ExternalInProgress { get; set; }
@@ -39,6 +41,14 @@ internal sealed class AssistantJob
     public string? EditablePath { get; set; }
     public bool EditProject { get; set; }
     public FileEditPreferences FilePreferences { get; set; } = new();
+
+    internal void AddStep(string text)
+    {
+        int request = Turns.FindLastIndex(turn => turn.Role == "user");
+        if (request >= 0)
+            StepRequests[Steps.Count] = request;
+        Steps.Add(text);
+    }
 }
 
 internal sealed class AssistantStore : IDisposable

@@ -9,6 +9,10 @@
         <DataTemplate x:Key="JobTemplate">
             <TextBlock x:Name="JobTitle" Text="{Binding Title}" Foreground="{DynamicResource Ink}" TextTrimming="CharacterEllipsis" Margin="4" />
         </DataTemplate>
+        <DataTemplate x:Key="TaskStepTemplate">
+            <TextBox Text="{Binding Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" Padding="0"
+                     BorderThickness="0" Background="Transparent" Foreground="{DynamicResource Muted}" Margin="0,0,0,4" />
+        </DataTemplate>
     </Window.Resources>
     <Grid x:Name="ChatLayout">
         <Grid.RowDefinitions>
@@ -109,6 +113,8 @@
                         <Button x:Name="EditFileButton" Click="ChooseProject" AutomationProperties.Name="{Binding Content, RelativeSource={RelativeSource Self}}" />
                         <Button x:Name="ClearEditFileButton" Click="ClearEditFile" Content="×" Padding="8,4" Margin="3,0,0,0" />
                     </StackPanel>
+                    <ComboBox x:Name="CatAccessPicker" SelectionChanged="ChangeCatAccess" Margin="0,0,7,5"
+                              VerticalAlignment="Top" />
                     <Button x:Name="ClearButton" Click="ClearFiles" Margin="0,0,7,5" />
                     <Button x:Name="StopButton" Click="Stop" Margin="0,0,7,5" />
                     <Button x:Name="ResumeButton" Click="Resume" />
@@ -126,6 +132,9 @@
                             <Button x:Name="TimerExample" Click="UseTimerExample" HorizontalAlignment="Left" />
                         </StackPanel>
                     </Border>
+                    <Expander x:Name="TaskDetails" Visibility="Collapsed" Margin="0,0,6,8">
+                        <ItemsControl x:Name="TaskSteps" Margin="18,5,0,0" ItemTemplate="{StaticResource TaskStepTemplate}" />
+                    </Expander>
                     <ItemsControl x:Name="Transcript">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
@@ -152,6 +161,10 @@
                                                          Margin="0,8,0,0" />
                                             </StackPanel>
                                         </Expander>
+                                        <Expander x:Name="RequestDetails" Header="{Binding Text}" Visibility="Collapsed">
+                                            <ItemsControl ItemsSource="{Binding Details}" Margin="18,5,0,0"
+                                                          ItemTemplate="{StaticResource TaskStepTemplate}" />
+                                        </Expander>
                                     </StackPanel>
                                 </Border>
                                 <DataTemplate.Triggers>
@@ -171,6 +184,12 @@
                                     <DataTrigger Binding="{Binding FileEdit.BackupPath}" Value="{x:Null}">
                                         <Setter TargetName="AppliedBackup" Property="Visibility" Value="Collapsed" />
                                     </DataTrigger>
+                                    <DataTrigger Binding="{Binding HasDetails}" Value="True">
+                                        <Setter TargetName="Message" Property="Visibility" Value="Collapsed" />
+                                        <Setter TargetName="RequestDetails" Property="Visibility" Value="Visible" />
+                                        <Setter TargetName="Bubble" Property="Background" Value="Transparent" />
+                                        <Setter TargetName="Bubble" Property="BorderThickness" Value="0" />
+                                    </DataTrigger>
                                 </DataTemplate.Triggers>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
@@ -178,17 +197,6 @@
                     <StackPanel x:Name="ResultButtons" />
                     <ContentControl x:Name="InlineReview" HorizontalContentAlignment="Stretch" />
                     <StackPanel x:Name="ReminderChoices" />
-                    <Expander x:Name="TaskDetails" Visibility="Collapsed" Margin="0,0,6,8">
-                        <ItemsControl x:Name="TaskSteps" Margin="18,5,0,0">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <TextBox Text="{Binding Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" Padding="0"
-                                             BorderThickness="0" Background="Transparent" Foreground="{DynamicResource Muted}"
-                                             Margin="0,0,0,4" />
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </Expander>
                     <Border x:Name="DeletePanel" Visibility="Collapsed" Background="{DynamicResource Warning}"
                             CornerRadius="7" Padding="10" Margin="0,8,6,0">
                         <StackPanel>

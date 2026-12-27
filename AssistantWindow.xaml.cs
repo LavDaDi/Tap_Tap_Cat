@@ -16,8 +16,9 @@ namespace TapTapCat;
 
 public partial class AssistantWindow : Window
 {
-    internal sealed record ChatLine(string Author, string Text, bool IsUser, SavedFileEdit? FileEdit = null)
+    internal sealed record ChatLine(string Author, string Text, bool IsUser, SavedFileEdit? FileEdit = null, string[]? Details = null)
     {
+        public bool HasDetails => Details is not null;
         public string BackupDetails => FileEdit?.BackupPath is { } backup
             ? L($"Резервная копия — {backup}", $"Backup — {backup}") : "";
     }
@@ -60,6 +61,7 @@ public partial class AssistantWindow : Window
         this.petName = petName;
         darkTheme = store.ReadSetting("darkTheme", false);
         InitializeComponent();
+        InitializeCatAccess();
         SizeChanged += (_, _) => PlaceReview();
         Title = $"{petName} · Tap Tap Cat";
         HistoryTitle.Text = L("Поручения", "Tasks");
@@ -92,6 +94,13 @@ public partial class AssistantWindow : Window
         {
             job.Status = job.ExternalInProgress ? JobStatus.Uncertain : JobStatus.Stopped;
             job.ExternalInProgress = false;
+            store.Save(job);
+        }
+        foreach (var job in history.Where(job => job.Status == JobStatus.Approval && IsProjectCommand(job.Pending)))
+        {
+            job.Pending = null;
+            job.Status = JobStatus.Stopped;
+            job.Turns.Add(new("assistant", L("Команда не запущена. Отправь просьбу заново.", "The command did not run. Send the request again.")));
             store.Save(job);
         }
         Jobs.ItemsSource = history;
@@ -299,10 +308,10 @@ public partial class AssistantWindow : Window
             JobStatus.Approval => L("Ждёт подтверждения", "Awaiting confirmation"),
             JobStatus.Done => L("Готово", "Done"),
             JobStatus.Stopped => L("Остановлено", "Stopped"),
-            JobStatus.Uncertain => L("Проверь результат в Google перед новым поручением", "Check the outcome in Google before retrying"),
+            JobStatus.Uncertain => L("Проверь результат действия перед новым поручением", "Check the outcome before retrying"),
             _ => L("Ошибка", "Failed")
         };
-        TaskDetails.Header = L("Детали поручения", "Task details");
+        TaskDetails.Header = L("Общие детали чата", "Chat-wide details");
         TaskSteps.ItemsSource = null;
         TaskDetails.Visibility = Visibility.Collapsed;
         Transcript.ItemsSource = selected is null ? null : GetChatLines(selected);
@@ -317,7 +326,8 @@ public partial class AssistantWindow : Window
         shownApproval = selected?.Status == JobStatus.Approval ? selected.Pending : null;
         ApprovalPanel.Visibility = shownApproval is null ? Visibility.Collapsed : Visibility.Visible;
         if (shownApproval is not null)
-            ApprovalText.Text = AssistantRunner.Review(shownApproval);
+            ApprovalText.Text = IsProjectCommand(shownApproval)
+                ? projectCommandReview?.Command.Review ?? "" : AssistantRunner.Review(shownApproval);
         bool busy = active is not null;
         var options = Options;
         ChatTitle.Text = selected?.Title ?? "";
@@ -342,8 +352,10 @@ public partial class AssistantWindow : Window
         SendButton.IsEnabled = !busy && selected?.Status != JobStatus.Uncertain;
         SetupButton.IsEnabled = !busy;
         RefreshEditableFile(busy, options);
-        ApproveButton.IsEnabled = !busy && !models.IsPaused;
-        DeclineButton.IsEnabled = !busy;
+        CatAccessPicker.IsEnabled = !busy;
+        bool reviewingProjectCommand = projectCommandReview is { } review && review.Job == selected && shownApproval == review.Call;
+        ApproveButton.IsEnabled = (!busy || reviewingProjectCommand) && !models.IsPaused;
+        DeclineButton.IsEnabled = !busy || reviewingProjectCommand;
         ResumeButton.Visibility = !busy && !models.IsPaused &&
             (selected?.Status == JobStatus.Uncertain || EditablePath is null && (selected?.Status is JobStatus.Failed or JobStatus.Stopped))
             ? Visibility.Visible : Visibility.Collapsed;
@@ -568,6 +580,8 @@ public partial class AssistantWindow : Window
 
     private async void Approve(object sender, RoutedEventArgs e)
     {
+        if (ResolveProjectCommand(approved: true))
+            return;
         if (selected is { } job && shownApproval is { } approval && active is null && !models.IsPaused)
         {
             var options = Options;
@@ -577,11 +591,13 @@ public partial class AssistantWindow : Window
     }
     private void Decline(object sender, RoutedEventArgs e)
     {
-        if (selected is not { } job)
+        if (ResolveProjectCommand(approved: false))
+            return;
+        if (active is not null || selected is not { } job)
             return;
         AssistantRunner.SkipOutstanding(job);
         job.Status = JobStatus.Waiting;
-        job.Steps.Add(L("Действие отклонено.", "Action declined."));
+        job.AddStep(L("Действие отклонено.", "Action declined."));
         runner.Record(job);
     }
     private async void Resume(object sender, RoutedEventArgs e)

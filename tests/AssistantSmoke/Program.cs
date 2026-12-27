@@ -42,6 +42,7 @@ try
         due == new DateTimeOffset(2026, 12, 7, 9, 0, 0, TimeSpan.Zero), "absolute local reminder");
     CheckAttachments(root);
     CheckOriginalFileEditing(root);
+    CheckProjectCommandAccess(root);
     await CheckReminderManagementAsync(root, clock);
     await CheckLocalSetupAsync();
 
@@ -161,6 +162,27 @@ finally
 }
 
 static AssistantJob Job(string text) => new() { Title = text, Turns = [new("user", text)] };
+
+static void CheckProjectCommandAccess(string root)
+{
+    var status = new AssistantProjectCommand(root, "git status");
+    var push = new AssistantProjectCommand(root, "git push");
+    var commit = new AssistantProjectCommand(root, "git commit -m 'Update code'", "Update code");
+    var compound = new AssistantProjectCommand(root, "git status; git push");
+    Check(status.RequiresConfirmation(CatAccess.Careful, "Исправь ошибку.") &&
+        !status.RequiresConfirmation(CatAccess.Careful, "Выполни `git status`") &&
+        compound.RequiresConfirmation(CatAccess.Careful, "Выполни `git status`"),
+        "careful cat authorizes only the command explicitly requested");
+    Check(!commit.RequiresConfirmation(CatAccess.Careful, "Сделай коммит.") &&
+        !commit.RequiresConfirmation(CatAccess.Careful, "Исправь ошибку и сделай коммит.") &&
+        push.RequiresConfirmation(CatAccess.Careful, "Сделай коммит.") &&
+        commit.RequiresConfirmation(CatAccess.Careful, "Не делай коммит."),
+        "explicit commit requests authorize the commit only");
+    Check(!status.RequiresConfirmation(CatAccess.Dangerous, "Исправь ошибку.") &&
+        status.RequiresConfirmation(CatAccess.Dangerous, "Выполни git status, но сначала спроси меня.") &&
+        status.RequiresConfirmation(CatAccess.Dangerous, "Без моего подтверждения не запускай git status."),
+        "dangerous cat respects explicit requests to confirm");
+}
 
 static void CheckOriginalFileEditing(string root)
 {
@@ -558,6 +580,16 @@ sealed class FakeApi(ModelKind provider) : HttpMessageHandler
         if (declarations[0].GetProperty("name").GetString() == "find_project_files")
         {
             var history = root.GetProperty("contents");
+            using var input = JsonDocument.Parse(history[0].GetProperty("parts")[0].GetProperty("text").GetString()!);
+            string task = input.RootElement.GetProperty("request").GetString()!;
+            if (task.Contains("command-marker", StringComparison.Ordinal))
+            {
+                if (history.GetArrayLength() > 1)
+                    return GeminiReply(GeminiCall("answer_file_question", "answer", new { text = "Command finished." }));
+                return GeminiReply(GeminiCall("run_project_command", "shell", new { command = "Set-Content command-marker ok" }));
+            }
+            if (body.Contains("The proposed changes were saved.", StringComparison.Ordinal))
+                return GeminiReply(GeminiCall("answer_file_question", "answer", new { text = "Changes saved." }));
             if (history.GetArrayLength() == 1)
                 return GeminiReply(GeminiCall("search_project", "search", new { query = "project-marker" }));
             if (history.GetArrayLength() == 3)

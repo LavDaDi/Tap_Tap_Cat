@@ -40,9 +40,22 @@ public partial class AssistantWindow
     private ChatLine[] GetChatLines(AssistantJob job)
     {
         var backups = new Queue<string>(job.Steps.Select(LegacyBackup).OfType<string>());
+        var (details, unassigned) = GroupTaskDetails(job);
         var lines = new List<ChatLine>();
-        foreach (var turn in job.Turns)
+        int request = -1;
+        void AddDetails()
         {
+            if (details.TryGetValue(request, out var steps))
+                lines.Add(new("", L("Детали поручения", "Task details"), false, Details: steps.ToArray()));
+        }
+        for (int i = 0; i < job.Turns.Count; i++)
+        {
+            var turn = job.Turns[i];
+            if (turn.Role == "user")
+            {
+                AddDetails();
+                request = i;
+            }
             if (turn.Role == "tool" || string.IsNullOrWhiteSpace(turn.Text))
                 continue;
             if (turn.Role == "assistant" && turn.FileEdit is null && backups.Count > 0 &&
@@ -53,11 +66,64 @@ public partial class AssistantWindow
             else
                 lines.Add(new(turn.Role == "user" ? L("Ты", "You") : petName, turn.Text, turn.Role == "user", turn.FileEdit));
         }
-        var steps = job.Steps.Where(step => LegacyBackup(step) is null).ToList();
-        steps.AddRange(backups.Select(path => L($"Резервная копия — {path}", $"Backup — {path}")));
-        TaskSteps.ItemsSource = steps;
-        TaskDetails.Visibility = steps.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        AddDetails();
+        unassigned.AddRange(backups.Select(path => L($"Резервная копия — {path}", $"Backup — {path}")));
+        TaskSteps.ItemsSource = unassigned;
+        TaskDetails.Visibility = unassigned.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         return lines.ToArray();
+    }
+
+    private static (Dictionary<int, List<string>> Details, List<string> Unassigned) GroupTaskDetails(AssistantJob job)
+    {
+        var legacyCandidates = new Dictionary<string, Queue<int>>(StringComparer.Ordinal);
+        var calls = new Dictionary<string, (string Name, int Request)>();
+        int request = -1;
+        for (int i = 0; i < job.Turns.Count; i++)
+        {
+            var turn = job.Turns[i];
+            if (turn.Role == "user")
+                request = i;
+            if (turn.Calls is { } requested)
+                foreach (var call in requested)
+                    calls.TryAdd(call.Id, (call.Name, request));
+            if (turn.Role != "tool" || turn.CallId is null || !calls.TryGetValue(turn.CallId, out var source) ||
+                source.Request < 0 || source.Name == "ask_user" ||
+                turn.Text.StartsWith("Действие отклонено или требует проверки пользователем.", StringComparison.Ordinal))
+                continue;
+            string label = turn.Text.StartsWith("Ошибка инструмента:", StringComparison.Ordinal)
+                ? "Шаг не выполнен: " + AssistantRunner.StepLabel(source.Name)
+                : source.Name switch
+                {
+                    "create_event" => "Событие создано",
+                    "send_email" => "Письмо отправлено",
+                    _ => AssistantRunner.StepLabel(source.Name)
+                };
+            if (!legacyCandidates.TryGetValue(label, out var candidates))
+                legacyCandidates[label] = candidates = new();
+            candidates.Enqueue(source.Request);
+        }
+
+        var details = new Dictionary<int, List<string>>();
+        var unassigned = new List<string>();
+        for (int i = 0; i < job.Steps.Count; i++)
+        {
+            string step = job.Steps[i];
+            if (LegacyBackup(step) is not null)
+                continue;
+            int anchor = legacyCandidates.TryGetValue(step, out var candidates) && candidates.TryDequeue(out int legacyRequest)
+                ? legacyRequest : -1;
+            if (job.StepRequests.TryGetValue(i, out int savedRequest))
+                anchor = savedRequest;
+            if (anchor < 0 || anchor >= job.Turns.Count || job.Turns[anchor].Role != "user")
+            {
+                unassigned.Add(step);
+                continue;
+            }
+            if (!details.TryGetValue(anchor, out var steps))
+                details[anchor] = steps = [];
+            steps.Add(step);
+        }
+        return (details, unassigned);
     }
 
     internal void SetEditableFile(string? path, bool project = false)
@@ -217,7 +283,8 @@ public partial class AssistantWindow
                         {
                             var preview = new FilePreview(original, updated, FileEditDiff.Compare(original.Text, updated));
                             filePreviews[job.Id] = preview;
-                            if (job.FilePreferences.AutoApply && !ApplyFilePreview(job, preview, automatic: true))
+                            if (job.FilePreferences.AutoApply && !AssistantProjectCommand.UserRequestsConfirmation(request) &&
+                                !ApplyFilePreview(job, preview, automatic: true))
                             {
                                 job.Status = JobStatus.Failed;
                                 return;

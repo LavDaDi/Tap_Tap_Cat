@@ -132,13 +132,13 @@ internal sealed class AssistantRunner(AssistantStore store, IAssistantModel mode
                     }
                     string result = await ExecuteLocalAsync(job, call, arguments, cancellation);
                     CompleteCall(job, call, result);
-                    job.Steps.Add(StepLabel(tool.Name));
+                    job.AddStep(StepLabel(tool.Name));
                     Record(job);
                 }
                 catch (Exception error) when (error is ArgumentException or JsonException or IOException or FormatException or InvalidOperationException)
                 {
                     CompleteCall(job, call, $"Ошибка инструмента: {error.Message}");
-                    job.Steps.Add("Шаг не выполнен: " + StepLabel(call.Name));
+                    job.AddStep("Шаг не выполнен: " + StepLabel(call.Name));
                     Record(job);
                 }
             }
@@ -151,7 +151,7 @@ internal sealed class AssistantRunner(AssistantStore store, IAssistantModel mode
         catch (Exception error)
         {
             job.Status = JobStatus.Failed;
-            job.Steps.Add(error is HttpRequestException ? "Сервис недоступен. Проверь подключение." : error.Message);
+            job.AddStep(error is HttpRequestException ? "Сервис недоступен. Проверь подключение." : error.Message);
         }
         finally
         {
@@ -186,7 +186,7 @@ internal sealed class AssistantRunner(AssistantStore store, IAssistantModel mode
         {
             SkipOutstanding(job);
             job.Status = JobStatus.Waiting;
-            job.Steps.Add("Подключение Google изменилось. Сформулируй поручение для нового подключения.");
+            job.AddStep("Подключение Google изменилось. Сформулируй поручение для нового подключения.");
             Record(job);
             return;
         }
@@ -205,14 +205,14 @@ internal sealed class AssistantRunner(AssistantStore store, IAssistantModel mode
                 if (AssistantGoogle.IsGoogleLink(link))
                     job.Links.Add(link);
                 CompleteCall(job, reviewed, "Событие создано в основном календаре.");
-                job.Steps.Add("Событие создано");
+                job.AddStep("Событие создано");
             }
             else
             {
                 await google.SendMailAsync(AssistantGoogle.ParseAddresses(Text(args, "to")), Required(args, "subject", 160),
                     Required(args, "body", 30000), cancellation);
                 CompleteCall(job, reviewed, "Письмо отправлено.");
-                job.Steps.Add("Письмо отправлено");
+                job.AddStep("Письмо отправлено");
             }
             job.ExternalInProgress = false;
             job.Pending = null;
@@ -223,7 +223,7 @@ internal sealed class AssistantRunner(AssistantStore store, IAssistantModel mode
         {
             job.ExternalInProgress = false;
             job.Status = JobStatus.Uncertain;
-            job.Steps.Add("Проверь результат в Google. Повторная отправка не запускалась.");
+            job.AddStep("Проверь результат в Google. Повторная отправка не запускалась.");
             Record(job);
             return;
         }
@@ -231,7 +231,7 @@ internal sealed class AssistantRunner(AssistantStore store, IAssistantModel mode
         {
             job.ExternalInProgress = false;
             job.Status = JobStatus.Approval;
-            job.Steps.Add(error is OperationCanceledException ? "Действие остановлено до отправки." : error.Message);
+            job.AddStep(error is OperationCanceledException ? "Действие остановлено до отправки." : error.Message);
             Record(job);
             return;
         }
@@ -324,7 +324,7 @@ internal sealed class AssistantRunner(AssistantStore store, IAssistantModel mode
         return $"Напомню {TimeZoneInfo.ConvertTime(due, zone):dd.MM.yyyy в HH:mm:ss}. {title}";
     }
 
-    private static string StepLabel(string name) => name switch
+    internal static string StepLabel(string name) => name switch
     {
         "set_timer" => "Таймер",
         "set_reminder" => "Напоминание",
