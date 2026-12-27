@@ -20,7 +20,7 @@ internal sealed class AssistantRunner(AssistantStore store, IAssistantModel mode
     [
         ModelTool.Create("set_timer", "Start a timer that will notify the user.", ("seconds", "integer"), ("title", "string")),
         ModelTool.Create("set_reminder", "Schedule an absolute ISO 8601 date/time with an explicit UTC offset.", ("time", "string"), ("title", "string")),
-        ModelTool.Create("read_attachment", "Read a numbered part, or a PDF page, of a user attachment. First part is 1.", ("index", "integer"), ("part", "integer")),
+        AssistantFiles.ReadTool,
         ModelTool.Create("save_result", "Save a new TXT, MD, or CSV result downloadable in the chat.", ("name", "string"), ("content", "string")),
         ModelTool.Create("ask_user", "Pause for a clarification essential to the task.", ("question", "string"))
     ];
@@ -292,10 +292,8 @@ internal sealed class AssistantRunner(AssistantStore store, IAssistantModel mode
             case "set_reminder":
                 return Schedule(job.Id, id, Required(args, "title", 250), When(args, "time"));
             case "read_attachment":
-                int index = args.GetProperty("index").GetInt32() - 1;
-                if (index < 0 || index >= job.Files.Count)
-                    throw new ArgumentException("Выбери одно из приложенных вложений.");
-                return await Task.Run(() => AssistantFiles.Read(job.Files[index], args.GetProperty("part").GetInt32()), cancellation);
+                return await Task.Run(() => AssistantFiles.ReadAttachment(job.Files,
+                    args.GetProperty("index").GetInt32(), args.GetProperty("part").GetInt32()), cancellation);
             case "save_result":
                 var result = AssistantFiles.Save(Path.Combine(store.Root, "Results", job.Id), id,
                     Required(args, "name", 100), Required(args, "content", 100000));

@@ -9,12 +9,15 @@ using Microsoft.Data.Sqlite;
 namespace TapTapCat;
 
 internal enum JobStatus { Working, Waiting, Approval, Done, Stopped, Failed, Uncertain }
-internal enum ModelKind { None, Ollama, OpenAI }
+internal enum ModelKind { None, Ollama, OpenAI, Gemini }
 internal sealed record ModelOptions(ModelKind Kind = ModelKind.None, string Model = "", string Key = "");
 internal sealed record JobFile(string Name, string Path);
 internal sealed record ToolCall(string Id, string Name, string Arguments);
+internal sealed record SavedFileEdit(string? Path, string? Diff, string? BackupPath);
+internal sealed record FileEditPreferences(bool AutoApply = false, bool CreateBackup = true);
 internal sealed record ChatTurn(string Role, string Text, ToolCall[]? Calls = null, string? CallId = null,
-    JsonElement[]? OpenAIItems = null);
+    JsonElement[]? OpenAIItems = null, JsonElement[]? GeminiParts = null, string? GeminiModel = null,
+    SavedFileEdit? FileEdit = null);
 internal sealed record Reminder(string Id, string Title, DateTimeOffset Due, string? JobId);
 internal enum ReminderCancellation { Cancelled, AlreadyNotified, NotActive }
 
@@ -33,6 +36,8 @@ internal sealed class AssistantJob
     public string? ApprovalConnection { get; set; }
     public bool ExternalInProgress { get; set; }
     public bool ChoosingReminder { get; set; }
+    public string? EditablePath { get; set; }
+    public FileEditPreferences FilePreferences { get; set; } = new();
 }
 
 internal sealed class AssistantStore : IDisposable

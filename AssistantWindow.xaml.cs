@@ -16,7 +16,11 @@ namespace TapTapCat;
 
 public partial class AssistantWindow : Window
 {
-    internal sealed record ChatLine(string Author, string Text, bool IsUser);
+    internal sealed record ChatLine(string Author, string Text, bool IsUser, SavedFileEdit? FileEdit = null)
+    {
+        public string BackupDetails => FileEdit?.BackupPath is { } backup
+            ? L($"Резервная копия — {backup}", $"Backup — {backup}") : "";
+    }
     private readonly AssistantStore store;
     private readonly AssistantRunner runner;
     private readonly AssistantModels models;
@@ -66,7 +70,8 @@ public partial class AssistantWindow : Window
         ConnectModelButton.Content = L("Настроить модель", "Set up a model");
         PetHeading.Text = petName;
         SendButton.Content = L("Отправить", "Send");
-        AttachButton.Content = L("Приложить файлы", "Attach files");
+        AttachButton.ToolTip = L("Приложить файлы", "Attach files");
+        System.Windows.Automation.AutomationProperties.SetName(AttachButton, (string)AttachButton.ToolTip);
         ClearButton.Content = L("Убрать вложения", "Clear attachments");
         StopButton.Content = L("Остановить", "Stop");
         ResumeButton.Content = L("Продолжить", "Resume");
@@ -173,7 +178,6 @@ public partial class AssistantWindow : Window
         HistoryPane.Visibility = SetupButton.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         ExpandButton.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
         PetReminder.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
-        AttachButton.Content = compact ? L("Файлы", "Files") : L("Приложить файлы", "Attach files");
         Refresh();
     }
 
@@ -257,6 +261,8 @@ public partial class AssistantWindow : Window
         selected = null;
         deletionTarget = null;
         attachments.Clear();
+        newChatEditablePath = null;
+        newChatFilePreferences = new();
         Prompt.Clear();
         Refresh();
         Prompt.Focus();
@@ -285,9 +291,10 @@ public partial class AssistantWindow : Window
             JobStatus.Uncertain => L("Проверь результат в Google перед новым поручением", "Check the outcome in Google before retrying"),
             _ => L("Ошибка", "Failed")
         };
-        Transcript.ItemsSource = selected?.Turns.Where(turn => turn.Role != "tool" && !string.IsNullOrWhiteSpace(turn.Text))
-            .Select(turn => new ChatLine(turn.Role == "user" ? L("Ты", "You") : petName, turn.Text, turn.Role == "user"))
-            .Concat(selected.Steps.Select(step => new ChatLine("", step, false))).ToArray();
+        TaskDetails.Header = L("Детали поручения", "Task details");
+        TaskSteps.ItemsSource = null;
+        TaskDetails.Visibility = Visibility.Collapsed;
+        Transcript.ItemsSource = selected is null ? null : GetChatLines(selected);
         ResultButtons.Children.Clear();
         if (selected is not null)
         {
@@ -310,20 +317,24 @@ public partial class AssistantWindow : Window
         StopButton.IsEnabled = busy;
         StopButton.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         ClearButton.Visibility = attachments.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        AttachmentNames.Visibility = ClearButton.Visibility;
+        AttachButton.IsEnabled = !busy;
         SendButton.IsEnabled = !busy && selected?.Status != JobStatus.Uncertain;
         SetupButton.IsEnabled = !busy;
+        RefreshEditableFile(busy, options);
         ApproveButton.IsEnabled = !busy && !models.IsPaused;
         DeclineButton.IsEnabled = !busy;
-        ResumeButton.Visibility = !busy && !models.IsPaused && selected?.Status is JobStatus.Failed or JobStatus.Stopped or JobStatus.Uncertain
+        ResumeButton.Visibility = !busy && !models.IsPaused &&
+            (selected?.Status == JobStatus.Uncertain || EditablePath is null && (selected?.Status is JobStatus.Failed or JobStatus.Stopped))
             ? Visibility.Visible : Visibility.Collapsed;
         if (selected?.Status == JobStatus.Uncertain)
             ResumeButton.Content = L("Проверил результат", "I checked the result");
         else
             ResumeButton.Content = L("Продолжить", "Resume");
         AttachmentNames.Text = string.Join(" · ", attachments.Select(Path.GetFileName));
-        DataNotice.Text = options.Kind == ModelKind.OpenAI
-            ? L("OpenAI получит сообщения, текст прочитанных вложений и результаты инструментов этого поручения.",
-                "OpenAI receives the messages, extracted attachment text, and tool results for this task.")
+        DataNotice.Text = AssistantModels.CloudName(options.Kind) is { } provider
+            ? L($"{provider} получит сообщения, текст выбранного файла и прочитанных вложений, а также результаты инструментов.",
+                $"{provider} receives messages, the selected file text, extracted attachment text, and tool results.")
             : "";
         TranscriptScroll.ScrollToEnd();
     }
@@ -415,6 +426,7 @@ public partial class AssistantWindow : Window
         if (!store.DeleteJob(target.Id, cancelReminders))
             return;
 
+        filePreviews.Remove(target.Id);
         changingSelection = true;
         history.Remove(target);
         Jobs.Items.Refresh();
@@ -445,8 +457,10 @@ public partial class AssistantWindow : Window
         if (e.Data.GetData(DataFormats.FileDrop) is string[] files)
             AddFiles(files);
     }
-    private void AddFiles(IEnumerable<string> files)
+    internal void AddFiles(IEnumerable<string> files)
     {
+        if (active is not null)
+            return;
         foreach (string file in files.Where(AssistantFiles.Supports))
             if (!attachments.Contains(file, StringComparer.OrdinalIgnoreCase) && attachments.Count < 8)
                 attachments.Add(file);
@@ -457,8 +471,7 @@ public partial class AssistantWindow : Window
     private async void Send(object sender, RoutedEventArgs e) => await SubmitAsync();
     private async void PromptKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter && (Keyboard.Modifiers == ModifierKeys.Control ||
-            (IsCompact && Keyboard.Modifiers == ModifierKeys.None)))
+        if (e.Key == Key.Enter && Keyboard.Modifiers is ModifierKeys.None or ModifierKeys.Control)
         {
             e.Handled = true;
             await SubmitAsync();
@@ -473,27 +486,21 @@ public partial class AssistantWindow : Window
         var options = Options;
         var job = selected ?? new AssistantJob { Title = text[..Math.Min(text.Length, 90)] };
         bool cancelReminder = LocalRequests.IsReminderCancellation(text);
-        if (!cancelReminder && !AllowCloud(job, options))
+        if (!cancelReminder && EditablePath is { } path)
+        {
+            await SubmitFileRequestAsync(job, options, path, text);
+            return;
+        }
+        if (!cancelReminder && !AllowCalendarCloud(options))
             return;
         try
         {
-            var imported = new List<JobFile>();
             if (!cancelReminder)
-                foreach (string source in attachments)
-                    imported.Add(AssistantFiles.Import(Path.Combine(store.Root, "Attachments", job.Id), source));
+                ImportAttachments(job);
             AssistantRunner.SkipOutstanding(job);
             deletionTarget = null;
-            job.Files.AddRange(imported);
             job.Turns.Add(new("user", text));
-            if (selected is null)
-            {
-                selected = job;
-                history.Insert(0, job);
-                changingSelection = true;
-                Jobs.Items.Refresh();
-                Jobs.SelectedItem = job;
-                changingSelection = false;
-            }
+            SelectNewJob(job);
             Prompt.Clear();
             if (!cancelReminder)
                 attachments.Clear();
@@ -505,17 +512,34 @@ public partial class AssistantWindow : Window
         }
     }
 
-    private bool AllowCloud(AssistantJob job, ModelOptions options)
+    private void SelectNewJob(AssistantJob job)
     {
-        if (options.Kind != ModelKind.OpenAI)
+        if (selected is not null)
+            return;
+        job.EditablePath = newChatEditablePath;
+        job.FilePreferences = newChatFilePreferences;
+        selected = job;
+        history.Insert(0, job);
+        changingSelection = true;
+        Jobs.Items.Refresh();
+        Jobs.SelectedItem = job;
+        changingSelection = false;
+        newChatEditablePath = null;
+        newChatFilePreferences = new();
+    }
+
+    private void ImportAttachments(AssistantJob job)
+    {
+        var imported = attachments.Select(source => AssistantFiles.Import(Path.Combine(store.Root, "Attachments", job.Id), source)).ToArray();
+        job.Files.AddRange(imported);
+    }
+
+    private bool AllowCalendarCloud(ModelOptions options)
+    {
+        if (!google.HasCalendar || AssistantModels.CloudName(options.Kind) is not { } provider)
             return true;
-        var files = job.Files.Select(file => file.Name).Concat(attachments.Select(path => Path.GetFileName(path)));
-        string sources = string.Join("\n", files);
-        if (google.HasCalendar)
-            sources += L("\nПо запросу: события основного календаря Google.", "\nIf requested: events from the primary Google Calendar.");
-        if (string.IsNullOrWhiteSpace(sources))
-            return true;
-        return new CloudConsentWindow(this, sources).ShowDialog() == true;
+        return new CloudConsentWindow(this, provider,
+            L("По запросу: события основного календаря Google.", "If requested: events from the primary Google Calendar.")).ShowDialog() == true;
     }
 
     private async void Approve(object sender, RoutedEventArgs e)
@@ -523,7 +547,7 @@ public partial class AssistantWindow : Window
         if (selected is { } job && shownApproval is { } approval && active is null && !models.IsPaused)
         {
             var options = Options;
-            if (AllowCloud(job, options))
+            if (AllowCalendarCloud(options))
                 await RunAsync(cancellation => runner.ApproveAsync(job, approval, options, cancellation));
         }
     }
@@ -548,7 +572,7 @@ public partial class AssistantWindow : Window
             return;
         }
         var options = Options;
-        if (AllowCloud(job, options))
+        if (AllowCalendarCloud(options))
             await RunAsync(cancellation => runner.RunAsync(job, options, cancellation));
     }
     private void Stop(object sender, RoutedEventArgs e) => active?.Cancel();

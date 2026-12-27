@@ -53,9 +53,15 @@ internal interface IAssistantModel
         IReadOnlyList<ModelTool> tools, CancellationToken cancellation);
 }
 
-internal sealed class AssistantModels(HttpClient http, Func<ulong>? availableMemory = null) : IAssistantModel
+internal sealed partial class AssistantModels(HttpClient http, Func<ulong>? availableMemory = null) : IAssistantModel
 {
     internal const string DefaultOpenAIModel = "gpt-5-mini";
+    internal static string? CloudName(ModelKind kind) => kind switch
+    {
+        ModelKind.OpenAI => "OpenAI",
+        ModelKind.Gemini => "Google Gemini",
+        _ => null
+    };
     internal OllamaLocal Local { get; } = new(http, availableMemory);
     internal bool IsPaused { get; set; }
     private readonly SemaphoreSlim localWork = new(1, 1);
@@ -82,8 +88,10 @@ internal sealed class AssistantModels(HttpClient http, Func<ulong>? availableMem
     {
         if (options.Kind == ModelKind.None)
             return;
-        if (string.IsNullOrWhiteSpace(options.Model) || (options.Kind == ModelKind.OpenAI && string.IsNullOrWhiteSpace(options.Key)))
-            throw new ArgumentException("Укажи название модели и ключ для OpenAI.");
+        if (string.IsNullOrWhiteSpace(options.Model))
+            throw new ArgumentException(L("Укажи название модели.", "Enter a model name."));
+        if (CloudName(options.Kind) is { } provider && string.IsNullOrWhiteSpace(options.Key))
+            throw new ArgumentException(L($"Укажи API-ключ {provider}.", $"Enter a {provider} API key."));
         var probe = ModelTool.Create("connection_probe", "Проверка вызова инструментов.", ("value", "string"));
         var result = await NextAsync(options, "Call connection_probe with value ok.", [new("user", "Run the connection probe using the tool.")],
             [probe], cancellation);
@@ -94,8 +102,12 @@ internal sealed class AssistantModels(HttpClient http, Func<ulong>? availableMem
         probe.Validate(args.RootElement);
     }
 
-    public async Task<ChatTurn> NextAsync(ModelOptions options, string instructions, IReadOnlyList<ChatTurn> turns,
-        IReadOnlyList<ModelTool> tools, CancellationToken cancellation)
+    public Task<ChatTurn> NextAsync(ModelOptions options, string instructions, IReadOnlyList<ChatTurn> turns,
+        IReadOnlyList<ModelTool> tools, CancellationToken cancellation) =>
+        NextAsync(options, instructions, turns, tools, cancellation, requireTool: false);
+
+    internal async Task<ChatTurn> NextAsync(ModelOptions options, string instructions, IReadOnlyList<ChatTurn> turns,
+        IReadOnlyList<ModelTool> tools, CancellationToken cancellation, bool requireTool)
     {
         RequireRunning();
         if (options.Kind == ModelKind.Ollama)
@@ -122,12 +134,14 @@ internal sealed class AssistantModels(HttpClient http, Func<ulong>? availableMem
             finally { localWork.Release(); }
         }
         if (options.Kind == ModelKind.OpenAI)
-            return await OpenAIAsync(options, instructions, turns, tools, cancellation);
-        throw new InvalidOperationException("Подключи OpenAI или Ollama в настройках помощника.");
+            return await OpenAIAsync(options, instructions, turns, tools, cancellation, requireTool);
+        if (options.Kind == ModelKind.Gemini)
+            return await GeminiAsync(options, instructions, turns, tools, cancellation, requireTool);
+        throw new InvalidOperationException(L("Подключи модель в настройках помощника.", "Connect a model in the assistant settings."));
     }
 
     private async Task<ChatTurn> OpenAIAsync(ModelOptions options, string instructions, IReadOnlyList<ChatTurn> turns,
-        IReadOnlyList<ModelTool> tools, CancellationToken cancellation)
+        IReadOnlyList<ModelTool> tools, CancellationToken cancellation, bool requireTool)
     {
         var input = new List<object>();
         foreach (var turn in turns)
@@ -147,6 +161,7 @@ internal sealed class AssistantModels(HttpClient http, Func<ulong>? availableMem
         {
             model = options.Model, instructions, input, store = false, parallel_tool_calls = false,
             include = new[] { "reasoning.encrypted_content" },
+            tool_choice = requireTool ? "required" : "auto",
             tools = tools.Select(tool => new { type = "function", name = tool.Name, description = tool.Description, parameters = tool.Parameters, strict = true })
         });
         using var result = await SendAsync(request, cancellation);
@@ -224,6 +239,15 @@ internal sealed class AssistantModels(HttpClient http, Func<ulong>? availableMem
                     L("OpenAI не принял ключ. Проверь его и права проекта.", "OpenAI rejected the key. Check the key and project permissions."),
                 HttpStatusCode.TooManyRequests when request.RequestUri?.Host == "api.openai.com" =>
                     L("OpenAI ограничил запрос. Проверь баланс API или повтори позже.", "OpenAI limited this request. Check API billing or try again later."),
+                HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden when request.RequestUri?.Host == GeminiHost =>
+                    L("Google Gemini отклонил запрос. Проверь API-ключ и доступ проекта в Google AI Studio.",
+                        "Google Gemini rejected the request. Check the API key and project access in Google AI Studio."),
+                HttpStatusCode.TooManyRequests when request.RequestUri?.Host == GeminiHost =>
+                    L("Google Gemini ограничил запрос. Проверь квоту проекта в Google AI Studio или повтори позже.",
+                        "Google Gemini limited the request. Check the project quota in Google AI Studio or try again later."),
+                HttpStatusCode.BadRequest when request.RequestUri?.Host == GeminiHost =>
+                    L("Google Gemini отклонил запрос (HTTP 400). Проверь API-ключ и выбранную модель в «Подключениях».",
+                        "Google Gemini rejected the request (HTTP 400). Check the API key and selected model in Connections."),
                 HttpStatusCode.NotFound => L("Модель недоступна. Выбери модель в «Подключениях».", "Model unavailable. Choose a model in Connections."),
                 _ => L($"Модель недоступна (HTTP {(int)response.StatusCode}). Повтори запрос или открой «Подключения».",
                     $"Model unavailable (HTTP {(int)response.StatusCode}). Try again or open Connections.")

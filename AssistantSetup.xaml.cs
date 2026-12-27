@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using Microsoft.Win32;
 using static TapTapCat.AssistantWindow;
@@ -27,6 +28,8 @@ public partial class AssistantSetup : Window
     private bool closed;
     private bool localAvailable;
     private LocalModel? recommendation;
+    private readonly Dictionary<ModelKind, ModelOptions> cloudDrafts = [];
+    private ModelKind cloudFieldsKind;
     private bool Busy => operation is not null;
     private ModelKind SelectedProvider => (ModelKind)Provider.SelectedIndex;
 
@@ -41,17 +44,14 @@ public partial class AssistantSetup : Window
         InitializeComponent();
         Title = L("Подключения Tap Tap Cat", "Tap Tap Cat connections");
         ModelHeading.Text = L("Возможности питомца", "What your pet can do");
-        KeyLabel.Content = L("Вставь ключ OpenAI", "Paste your OpenAI API key");
-        AdvancedModel.Header = L("Выбрать другую модель OpenAI", "Choose a different OpenAI model");
         GetKeyButton.Content = L("Получить ключ", "Get an API key");
         FindButton.Content = L("Проверить Ollama", "Check Ollama");
         CancelWorkButton.Content = L("Остановить", "Stop");
         Provider.ItemsSource = new[] { L("Таймеры и напоминания", "Timers and reminders"),
-            L("Помощник на этом ПК", "Assistant on this PC"), L("Помощник через OpenAI", "Assistant with OpenAI") };
+            L("Помощник на этом ПК", "Assistant on this PC"), L("Помощник через OpenAI", "Assistant with OpenAI"),
+            L("Помощник через Google Gemini", "Assistant with Google Gemini") };
         var options = store.ReadSetting("model", new ModelOptions(), secret: true);
         Provider.SelectedIndex = (int)options.Kind;
-        ModelName.Text = options.Kind == ModelKind.OpenAI ? options.Model : AssistantModels.DefaultOpenAIModel;
-        ApiKey.Password = options.Kind == ModelKind.OpenAI ? options.Key : "";
         ConnectButton.Content = File.Exists(bundledOAuth) ? L("Подключить Google", "Connect Google")
             : L("Подключить через OAuth JSON", "Connect with OAuth JSON");
         DisconnectButton.Content = L("Отключить", "Disconnect");
@@ -87,19 +87,47 @@ public partial class AssistantSetup : Window
             return;
 
         LocalPanel.Visibility = SelectedProvider == ModelKind.Ollama ? Visibility.Visible : Visibility.Collapsed;
-        CloudPanel.Visibility = SelectedProvider == ModelKind.OpenAI ? Visibility.Visible : Visibility.Collapsed;
+        string? cloudName = AssistantModels.CloudName(SelectedProvider);
+        CloudPanel.Visibility = cloudName is null ? Visibility.Collapsed : Visibility.Visible;
+        if (cloudName is not null)
+            ShowCloudFields(SelectedProvider, cloudName);
         ModelHelp.Text = SelectedProvider switch
         {
             ModelKind.Ollama => L("Ответы и работа с файлами на этом компьютере. Мастер подберёт модель под свободную память. Для ответа используется процессор.",
                 "Answers and file tasks run on this PC. Setup picks a model based on available memory. Inference uses the CPU."),
             ModelKind.OpenAI => L("Запросы обрабатываются в облаке. Использование API оплачивается отдельно от подписки ChatGPT.",
                 "Requests are processed in the cloud. API billing is separate from ChatGPT subscriptions."),
+            ModelKind.Gemini => L("Для бесплатного теста используй ключ проекта Free tier в Google AI Studio. Квота зависит от проекта и модели.",
+                "For free testing, use a Free tier project key in Google AI Studio. Quotas depend on your project and model."),
             _ => L("Таймеры и напоминания готовы к работе без установки модели.", "Timers and reminders are ready without installing a model.")
         };
         ModelStatus.Text = "";
         RefreshControls();
         if (SelectedProvider == ModelKind.Ollama && !models.IsPaused)
             await PerformAsync(DiscoverLocalAsync, ModelStatus);
+    }
+
+    private static string DefaultCloudModel(ModelKind kind) =>
+        kind == ModelKind.Gemini ? AssistantModels.DefaultGeminiModel : AssistantModels.DefaultOpenAIModel;
+
+    private void ShowCloudFields(ModelKind kind, string provider)
+    {
+        if (cloudFieldsKind == kind)
+            return;
+        if (cloudFieldsKind != ModelKind.None)
+            cloudDrafts[cloudFieldsKind] = new(cloudFieldsKind, ModelName.Text, ApiKey.Password);
+        if (!cloudDrafts.TryGetValue(kind, out var options))
+        {
+            var active = store.ReadSetting("model", new ModelOptions(), secret: true);
+            options = active.Kind == kind ? active :
+                store.ReadSetting($"model-{kind}", new ModelOptions(kind, DefaultCloudModel(kind)), secret: true);
+        }
+        cloudFieldsKind = kind;
+        ModelName.Text = options.Model;
+        ApiKey.Password = options.Key;
+        KeyLabel.Content = L($"Вставь API-ключ {provider}", $"Paste your {provider} API key");
+        AdvancedModel.Header = L($"Выбрать другую модель {provider}", $"Choose a different {provider} model");
+        AutomationProperties.SetName(ModelName, L($"Модель {provider}", $"{provider} model"));
     }
 
     internal void RefreshPauseState()
@@ -125,7 +153,7 @@ public partial class AssistantSetup : Window
         SaveModelButton.Content = SelectedProvider switch
         {
             ModelKind.Ollama => L("Подключить модель", "Connect model"),
-            ModelKind.OpenAI => L("Проверить и подключить", "Test and connect"),
+            ModelKind.OpenAI or ModelKind.Gemini => L("Проверить и подключить", "Test and connect"),
             _ => L("Оставить таймеры и напоминания", "Use timers and reminders")
         };
         SaveModelButton.IsEnabled = !Busy && (SelectedProvider == ModelKind.None ||
@@ -260,9 +288,13 @@ public partial class AssistantSetup : Window
         }, ModelStatus);
     }
 
-    private void GetOpenAIKey(object sender, RoutedEventArgs e)
+    private void GetApiKey(object sender, RoutedEventArgs e)
     {
-        try { OpenExternal("https://platform.openai.com/api-keys"); }
+        try
+        {
+            OpenExternal(SelectedProvider == ModelKind.Gemini ? "https://aistudio.google.com/apikey" :
+                "https://platform.openai.com/api-keys");
+        }
         catch (Exception error) { ModelStatus.Text = error.Message; }
     }
 
@@ -272,14 +304,15 @@ public partial class AssistantSetup : Window
         var options = kind switch
         {
             ModelKind.Ollama when InstalledModels.SelectedItem is LocalModel model => new ModelOptions(kind, model.Name),
-            ModelKind.OpenAI => new ModelOptions(kind, string.IsNullOrWhiteSpace(ModelName.Text) ? AssistantModels.DefaultOpenAIModel : ModelName.Text.Trim(), ApiKey.Password.Trim()),
+            ModelKind.OpenAI or ModelKind.Gemini => new ModelOptions(kind,
+                string.IsNullOrWhiteSpace(ModelName.Text) ? DefaultCloudModel(kind) : ModelName.Text.Trim(), ApiKey.Password.Trim()),
             _ => new ModelOptions()
         };
         if (kind == ModelKind.Ollama && options.Kind == ModelKind.None)
             return;
-        if (kind == ModelKind.OpenAI && options.Key.Length == 0)
+        if (AssistantModels.CloudName(kind) is { } provider && options.Key.Length == 0)
         {
-            ModelStatus.Text = L("Получи и вставь ключ OpenAI.", "Get and paste an OpenAI API key.");
+            ModelStatus.Text = L($"Получи и вставь API-ключ {provider}.", $"Get and paste a {provider} API key.");
             ApiKey.Focus();
             return;
         }
@@ -290,6 +323,9 @@ public partial class AssistantSetup : Window
     {
         await models.CheckAsync(options, cancellation);
         cancellation.ThrowIfCancellationRequested();
+        var previous = store.ReadSetting("model", new ModelOptions(), secret: true);
+        if (previous.Kind != options.Kind && AssistantModels.CloudName(previous.Kind) is not null)
+            store.WriteSetting($"model-{previous.Kind}", previous, secret: true);
         store.WriteSetting("model", options, secret: true);
         ModelStatus.Text = options.Kind == ModelKind.None ? L("Таймеры и напоминания включены.", "Timers and reminders are enabled.")
             : L($"Подключено · {options.Model}", $"Connected · {options.Model}");

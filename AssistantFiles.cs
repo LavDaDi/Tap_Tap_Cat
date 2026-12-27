@@ -12,6 +12,17 @@ namespace TapTapCat;
 
 internal static class AssistantFiles
 {
+    internal static readonly ModelTool ReadTool = ModelTool.Create("read_attachment",
+        "Read a numbered part, or a PDF page, of a user attachment. First part is 1.",
+        ("index", "integer"), ("part", "integer"));
+
+    internal static string ReadAttachment(System.Collections.Generic.IReadOnlyList<JobFile> files, int index, int part)
+    {
+        if (index < 1 || index > files.Count)
+            throw new ArgumentException("Выбери одно из приложенных вложений.");
+        return Read(files[index - 1], part);
+    }
+
     internal static bool Supports(string path) => Path.GetExtension(path).ToLowerInvariant() is
         ".txt" or ".md" or ".csv" or ".docx" or ".pdf";
 

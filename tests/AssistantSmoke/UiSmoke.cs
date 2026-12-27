@@ -3,8 +3,11 @@ using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -23,12 +26,13 @@ internal static class UiSmoke
             {
                 Source = new Uri("pack://application:,,,/TapTapCat;component/PetTheme.xaml")
             });
-            app.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () =>
+            app.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, async () =>
             {
                 try
                 {
                     using var store = new AssistantStore(root);
-                    using var http = new HttpClient();
+                    var chatApi = new FakeApi(ModelKind.Gemini);
+                    using var http = new HttpClient(chatApi);
                     var cat = new CatWindow();
                     using var hotkeys = new AssistantHotkeys(new WindowInteropHelper(cat).EnsureHandle(), () => { }, _ => { });
                     var google = new AssistantGoogle(http, store);
@@ -114,6 +118,15 @@ internal static class UiSmoke
                     if (((FrameworkElement)setup.FindName("CloudPanel")).Visibility != Visibility.Visible ||
                         ((TextBox)setup.FindName("ModelName")).Text != AssistantModels.DefaultOpenAIModel)
                         throw new InvalidOperationException("The OpenAI wizard must offer a default model and key entry.");
+                    var apiKey = (PasswordBox)setup.FindName("ApiKey");
+                    apiKey.Password = "openai-test-key";
+                    provider.SelectedIndex = (int)ModelKind.Gemini;
+                    if (((FrameworkElement)setup.FindName("CloudPanel")).Visibility != Visibility.Visible ||
+                        ((TextBox)setup.FindName("ModelName")).Text != AssistantModels.DefaultGeminiModel || apiKey.Password.Length != 0)
+                        throw new InvalidOperationException("The Gemini wizard must offer its own default model and key entry.");
+                    provider.SelectedIndex = (int)ModelKind.OpenAI;
+                    if (apiKey.Password != "openai-test-key")
+                        throw new InvalidOperationException("Changing providers must preserve the separate API key drafts.");
                     provider.SelectedIndex = (int)ModelKind.Ollama;
                     var local = (ComboBox)setup.FindName("InstalledModels");
                     if (local.SelectedItem is not LocalModel { Name: "test-model" })
@@ -124,7 +137,9 @@ internal static class UiSmoke
                     if (store.ReadSetting("model", new ModelOptions(), secret: true) is not { Kind: ModelKind.Ollama, Model: "test-model" })
                         throw new InvalidOperationException("The local wizard did not save the checked model.");
                     setup.Close();
-                    Console.WriteLine("PASS WPF OpenAI defaults and automatic Ollama model selection and connection");
+                    Console.WriteLine("PASS WPF separate cloud defaults and automatic Ollama model selection and connection");
+                    await CheckFileEditAsync(window, root, store, chatApi);
+                    CheckMarkdown();
 
                     window.UpdateLayout();
                     SaveImage(window, (int)window.ActualWidth, (int)window.ActualHeight, "assistant-smoke-window.png");
@@ -144,6 +159,125 @@ internal static class UiSmoke
         thread.Join();
         if (failure is not null)
             throw new InvalidOperationException("WPF integration test failed.", failure);
+    }
+
+    private static async Task CheckFileEditAsync(AssistantWindow window, string root, AssistantStore store, FakeApi api)
+    {
+        string path = Path.Combine(root, "this-is-a-long-file-name-for-edit-preview.md");
+        File.WriteAllText(path, "hello\n");
+        store.WriteSetting("model", new ModelOptions(ModelKind.Gemini, "test-model", "test-key"), secret: true);
+        Click(window, "NewButton");
+        window.SetEditableFile(path);
+        string reference = Path.Combine(root, "reference.md");
+        File.WriteAllText(reference, "reference-only-marker");
+        window.AddFiles([reference]);
+        var picker = (Button)window.FindName("EditFileButton");
+        if (picker.ToolTip as string != path || picker.Content is not string label ||
+            !label.Contains('…') || !label.EndsWith(".md", StringComparison.Ordinal))
+            throw new InvalidOperationException("The selected file button must shorten the name and show the full path on hover.");
+        if (!((Button)window.FindName("AttachButton")).IsVisible ||
+            !((TextBlock)window.FindName("AttachmentNames")).Text.Contains("reference.md"))
+            throw new InvalidOperationException("Reference attachments must remain visible alongside the selected file.");
+
+        var autoApply = (CheckBox)window.FindName("AutoApplyFileEdits");
+        var createBackup = (CheckBox)window.FindName("CreateFileBackup");
+        if (autoApply.IsChecked != false || createBackup.IsChecked != true)
+            throw new InvalidOperationException("Automatic edits must be off and backups on for a newly selected file.");
+        foreach (var (request, before, proposal, apply, automatic, backupEnabled) in new[]
+        {
+            ("Add world.", "hello\n", "hello world\n", false, false, true),
+            ("Add world.", "hello\n", "hello world\n", true, false, true),
+            ("Fix the remaining failing tests.", "hello world\n", "hello again\n", true, false, true),
+            ("Apply another edit.", "hello again\n", "hello automatically\n", true, true, true),
+            ("Apply without a backup.", "hello automatically\n", "hello without backup\n", true, true, false)
+        })
+        {
+            autoApply.IsChecked = automatic;
+            createBackup.IsChecked = backupEnabled;
+            autoApply.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+            var prompt = (TextBox)window.FindName("Prompt");
+            prompt.Text = request;
+            var enter = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(prompt), 0, Key.Enter)
+            {
+                RoutedEvent = Keyboard.PreviewKeyDownEvent
+            };
+            prompt.RaiseEvent(enter);
+            if (!enter.Handled || prompt.Text.Length != 0)
+                throw new InvalidOperationException("Enter must submit the chat message.");
+            var send = (Button)window.FindName("SendButton");
+            for (int attempt = 0; !send.IsEnabled && attempt < 100; attempt++)
+                await Task.Delay(20);
+            if (!automatic)
+            {
+                if (!((FrameworkElement)window.FindName("FilePreviewPanel")).IsVisible ||
+                    File.ReadAllText(path) != before ||
+                    !((TextBox)window.FindName("FilePreviewDiff")).Text.Contains("+ " + proposal.TrimEnd('\n')))
+                    throw new InvalidOperationException("The chat must show the specific Gemini edit without writing it. " +
+                        store.LoadJobs().First().Turns.Last().Text);
+                Click(window, apply ? "ApplyFileButton" : "DeclineFileButton");
+            }
+            else if (((FrameworkElement)window.FindName("FilePreviewPanel")).IsVisible)
+                throw new InvalidOperationException("Auto-apply must save without showing the manual confirmation.");
+            string expected = apply ? proposal : before;
+            if (File.ReadAllText(path) != expected)
+                throw new InvalidOperationException("Discard must leave the file alone and Apply must write the reviewed content.");
+            if (apply)
+            {
+                var saved = store.LoadJobs().First();
+                var edit = saved.Turns.Last().FileEdit;
+                if (edit?.Diff is not { } savedDiff || edit.Path != path || !savedDiff.Contains("+ " + proposal.TrimEnd('\n')) ||
+                    (backupEnabled ? !File.Exists(edit.BackupPath) || Path.GetDirectoryName(edit.BackupPath) != Path.Combine(root, "temp")
+                        : edit.BackupPath is not null) || saved.Steps.Count != 0)
+                    throw new InvalidOperationException("An applied diff and any enabled backup must remain in the chat without adding a log message.");
+                var transcript = (ItemsControl)window.FindName("Transcript");
+                var entry = transcript.Items.OfType<AssistantWindow.ChatLine>().Last();
+                window.UpdateLayout();
+                if (transcript.ItemContainerGenerator.ContainerFromItem(entry) is not ContentPresenter presenter ||
+                    transcript.ItemTemplate.FindName("AppliedEdit", presenter) is not Expander card ||
+                    !card.IsVisible || card.IsExpanded)
+                    throw new InvalidOperationException("The saved edit must be shown as a collapsed card.");
+                card.IsExpanded = true;
+                window.UpdateLayout();
+                if (transcript.ItemTemplate.FindName("AppliedDiff", presenter) is not TextBox shown ||
+                    !shown.IsVisible || shown.Text != savedDiff)
+                    throw new InvalidOperationException("The expanded card must show the exact applied edit saved to chat history.");
+            }
+        }
+        if (store.LoadJobs().First().EditablePath != path || picker.ToolTip as string != path)
+            throw new InvalidOperationException("The selected file must remain attached to its chat across messages.");
+        var legacy = (AssistantJob)((ListBox)window.FindName("Jobs")).SelectedItem;
+        const string backup = "old-edit.bak";
+        legacy.Turns.Add(new("assistant", "Правка сохранена в исходном файле."));
+        legacy.Turns.Add(new("user", "Следующая просьба"));
+        legacy.Steps.Add("Резервная копия — " + backup);
+        Click(window, "ClearEditFileButton");
+        if (store.LoadJobs().First().EditablePath is not null || picker.ToolTip is not null)
+            throw new InvalidOperationException("Clearing the selected file must detach it from the chat.");
+        if (api.Requests != 5 || Directory.GetFiles(root, "TapTapCat-*.bak").Length != 0 ||
+            Directory.GetFiles(Path.Combine(root, "temp"), "TapTapCat-*.bak").Length != 3 ||
+            autoApply.IsChecked != false || createBackup.IsChecked != true)
+            throw new InvalidOperationException("Backups belong in temp and file preferences must reset after clearing the file.");
+        var lines = ((ItemsControl)window.FindName("Transcript")).Items.OfType<AssistantWindow.ChatLine>().ToArray();
+        if (lines[^2].FileEdit?.BackupPath != backup || lines[^2].FileEdit?.Diff is not null || !lines[^1].IsUser ||
+            ((Expander)window.FindName("TaskDetails")).IsVisible)
+            throw new InvalidOperationException("A legacy backup belongs to its edit card, earlier than the user's next message.");
+        Console.WriteLine("PASS WPF file selection, chat preview, discard, and approved write");
+        Console.WriteLine("PASS WPF auto-apply, optional temp backups, and scoped defaults");
+    }
+
+    private static void CheckMarkdown()
+    {
+        var view = new ChatMarkdown { Markdown =
+            "## Result\n**Done** with `main`. (7 \\\\% 2 \\neq 0; $2 \\cdot 2 \\le 7$).\n\n```cpp\n  int x = 1;\n  return x;\n```" };
+        var blocks = view.Document.Blocks.OfType<Paragraph>().ToArray();
+        if (blocks.Length != 3 || blocks[0].FontSize <= blocks[1].FontSize ||
+            !blocks[1].Inlines.OfType<Bold>().Any() ||
+            !blocks[1].Inlines.OfType<Run>().Any(run => run.Text == "main" && run.FontFamily.Source == "Consolas") ||
+            !new TextRange(blocks[1].ContentStart, blocks[1].ContentEnd).Text.Contains("(7 % 2 ≠ 0; 2 · 2 ≤ 7)") ||
+            blocks[2].FontFamily.Source != "Consolas" ||
+            !new TextRange(blocks[2].ContentStart, blocks[2].ContentEnd).Text.Contains("  return x;"))
+            throw new InvalidOperationException("Markdown must render formatted prose and preserve code indentation.");
+        Console.WriteLine("PASS WPF Markdown headings, emphasis, inline code and fenced code");
     }
 
     private static void Click(Window window, string name) =>

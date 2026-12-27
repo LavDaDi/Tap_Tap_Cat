@@ -85,10 +85,23 @@
                 </Border>
                 <WrapPanel Margin="0,8,0,0">
                     <Button x:Name="SendButton" Click="Send" Style="{StaticResource Primary}" Margin="0,0,7,5" />
-                    <Button x:Name="AttachButton" Click="ChooseFiles" Margin="0,0,7,5" />
+                    <Button x:Name="AttachButton" Click="ChooseFiles" Margin="0,0,7,5" Padding="9,7">
+                        <Viewbox Width="18" Height="18">
+                            <Path Data="M 8,14 L 15,7 A 3,3 0 0 1 19,11 L 10,20 A 5,5 0 0 1 3,13 L 12,4 A 4,4 0 0 1 18,10 L 9,19"
+                                  Stroke="{StaticResource Plum}" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                        </Viewbox>
+                    </Button>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,7,5">
+                        <Button x:Name="EditFileButton" Click="EditFile" AutomationProperties.Name="{Binding Content, RelativeSource={RelativeSource Self}}" />
+                        <Button x:Name="ClearEditFileButton" Click="ClearEditFile" Content="×" Padding="8,4" Margin="3,0,0,0" />
+                    </StackPanel>
                     <Button x:Name="ClearButton" Click="ClearFiles" Margin="0,0,7,5" />
                     <Button x:Name="StopButton" Click="Stop" Margin="0,0,7,5" />
                     <Button x:Name="ResumeButton" Click="Resume" />
+                </WrapPanel>
+                <WrapPanel x:Name="FilePreferencesPanel" Visibility="Collapsed" Margin="0,3,0,0">
+                    <CheckBox x:Name="AutoApplyFileEdits" Click="FilePreferencesChanged" Margin="0,0,12,4" />
+                    <CheckBox x:Name="CreateFileBackup" Click="FilePreferencesChanged" Margin="0,0,0,4" />
                 </WrapPanel>
             </StackPanel>
             <ScrollViewer x:Name="TranscriptScroll" VerticalScrollBarVisibility="Auto">
@@ -106,19 +119,46 @@
                                 <Border x:Name="Bubble" Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}" BorderThickness="1"
                                         CornerRadius="12" Padding="11,8" Margin="0,0,20,7">
                                     <StackPanel>
-                                        <TextBlock x:Name="Author" Text="{Binding Author}" FontWeight="SemiBold"
-                                                   Foreground="{StaticResource Plum}" FontSize="12" Margin="0,0,0,4" />
-                                        <TextBox Text="{Binding Text, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap"
-                                                 Padding="0" BorderThickness="0" Background="Transparent" />
+                                        <StackPanel x:Name="Message" Visibility="Collapsed">
+                                            <TextBlock Text="{Binding Author}" FontWeight="SemiBold"
+                                                       Foreground="{StaticResource Plum}" FontSize="12" Margin="0,0,0,4" />
+                                            <TextBox x:Name="UserText" Visibility="Collapsed" Text="{Binding Text, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap"
+                                                     Padding="0" BorderThickness="0" Background="Transparent" />
+                                            <local:ChatMarkdown x:Name="AssistantText" Markdown="{Binding Text}" />
+                                        </StackPanel>
+                                        <Expander x:Name="AppliedEdit" ToolTip="{Binding FileEdit.Path}">
+                                            <Expander.Header>
+                                                <TextBlock Text="{Binding Text}" TextWrapping="Wrap" FontWeight="SemiBold" />
+                                            </Expander.Header>
+                                            <StackPanel Margin="0,8,0,0">
+                                                <TextBlock Text="{Binding FileEdit.Path}" TextWrapping="Wrap"
+                                                           Foreground="{StaticResource Muted}" Margin="0,0,0,6" />
+                                                <TextBox x:Name="AppliedDiff" Text="{Binding FileEdit.Diff, Mode=OneWay}" IsReadOnly="True" FontFamily="Consolas"
+                                                         TextWrapping="NoWrap" MaxHeight="240" HorizontalScrollBarVisibility="Auto"
+                                                         VerticalScrollBarVisibility="Auto" />
+                                                <TextBox x:Name="AppliedBackup" Text="{Binding BackupDetails, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap"
+                                                         Padding="0" BorderThickness="0" Background="Transparent" Foreground="{StaticResource Muted}"
+                                                         Margin="0,8,0,0" />
+                                            </StackPanel>
+                                        </Expander>
                                     </StackPanel>
                                 </Border>
                                 <DataTemplate.Triggers>
                                     <DataTrigger Binding="{Binding IsUser}" Value="True">
                                         <Setter TargetName="Bubble" Property="Background" Value="{StaticResource Tint}" />
                                         <Setter TargetName="Bubble" Property="Margin" Value="20,0,6,7" />
+                                        <Setter TargetName="UserText" Property="Visibility" Value="Visible" />
+                                        <Setter TargetName="AssistantText" Property="Visibility" Value="Collapsed" />
                                     </DataTrigger>
-                                    <DataTrigger Binding="{Binding Author}" Value="">
-                                        <Setter TargetName="Author" Property="Visibility" Value="Collapsed" />
+                                    <DataTrigger Binding="{Binding FileEdit}" Value="{x:Null}">
+                                        <Setter TargetName="Message" Property="Visibility" Value="Visible" />
+                                        <Setter TargetName="AppliedEdit" Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding FileEdit.Diff}" Value="{x:Null}">
+                                        <Setter TargetName="AppliedDiff" Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding FileEdit.BackupPath}" Value="{x:Null}">
+                                        <Setter TargetName="AppliedBackup" Property="Visibility" Value="Collapsed" />
                                     </DataTrigger>
                                 </DataTemplate.Triggers>
                             </DataTemplate>
@@ -126,6 +166,29 @@
                     </ItemsControl>
                     <StackPanel x:Name="ResultButtons" />
                     <StackPanel x:Name="ReminderChoices" />
+                    <Expander x:Name="TaskDetails" Visibility="Collapsed" Margin="0,0,6,8">
+                        <ItemsControl x:Name="TaskSteps" Margin="18,5,0,0">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBox Text="{Binding Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" Padding="0"
+                                             BorderThickness="0" Background="Transparent" Foreground="{StaticResource Muted}"
+                                             Margin="0,0,0,4" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </Expander>
+                    <Border x:Name="FilePreviewPanel" Visibility="Collapsed" Background="{StaticResource Surface}"
+                            BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="12" Padding="11,8" Margin="0,0,6,8">
+                        <StackPanel>
+                            <TextBlock x:Name="FilePreviewPath" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,6" />
+                            <TextBox x:Name="FilePreviewDiff" IsReadOnly="True" TextWrapping="NoWrap" FontFamily="Consolas"
+                                     MaxHeight="240" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" />
+                            <WrapPanel Margin="0,8,0,0">
+                                <Button x:Name="ApplyFileButton" Click="ApplyFile" Style="{StaticResource Primary}" Margin="0,0,7,4" />
+                                <Button x:Name="DeclineFileButton" Click="DeclineFile" Margin="0,0,0,4" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
                     <Border x:Name="DeletePanel" Visibility="Collapsed" Background="{StaticResource Warning}"
                             CornerRadius="7" Padding="10" Margin="0,8,6,0">
                         <StackPanel>
