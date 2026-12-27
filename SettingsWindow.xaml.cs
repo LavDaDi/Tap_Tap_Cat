@@ -28,8 +28,9 @@ public partial class SettingsWindow : Window
         InitializeComponent();
         AccessoryEditor.PlacementChanged += EditAccessoryPlacement;
 
-        SetChoices(CharacterChoice, Array.ConvertAll(Enum.GetValues<PetCharacter>(),
-            character => (character, PetSettings.CharacterName(character))));
+        CharacterChoice.SelectedValuePath = nameof(Choice<PetCharacter>.Value);
+        CharacterChoice.ItemsSource = Array.ConvertAll(Enum.GetValues<PetCharacter>(),
+            character => new Choice<PetCharacter>(character, PetSettings.CharacterName(character)));
         PetName.MaxLength = PetSettings.NameMaxLength;
         SizeSlider.Minimum = PetSettings.MinSizePercent;
         SizeSlider.Maximum = PetSettings.MaxSizePercent;
@@ -62,6 +63,14 @@ public partial class SettingsWindow : Window
         selector.DisplayMemberPath = nameof(Choice<T>.Label);
         selector.SelectedValuePath = nameof(Choice<T>.Value);
         selector.ItemsSource = Array.ConvertAll(options, option => new Choice<T>(option.Value, option.Label));
+    }
+
+    private void ShowCharacterThumbnail(object sender, RoutedEventArgs e)
+    {
+        if (sender is not CatSprite { DataContext: Choice<PetCharacter> character } sprite)
+            return;
+        sprite.Visibility = character.Value == PetCharacter.Custom ? Visibility.Hidden : Visibility.Visible;
+        sprite.ApplyAppearance(new PetSettings { Character = character.Value });
     }
 
     private void LoadOptions(PetSettings settings)

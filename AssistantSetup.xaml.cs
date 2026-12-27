@@ -43,7 +43,12 @@ public partial class AssistantSetup : Window
         this.hotkeys = hotkeys;
         InitializeComponent();
         Title = L("Подключения Tap Tap Cat", "Tap Tap Cat connections");
-        ModelHeading.Text = L("Возможности питомца", "What your pet can do");
+        SetupHeading.Text = Title;
+        ModelTab.Header = L("Модель", "Model");
+        GoogleTab.Header = "Google";
+        InputTab.Header = L("Управление", "Controls");
+        GoogleHeading.Text = L("Google Календарь и Gmail", "Google Calendar and Gmail");
+        ModelHeading.Text = L("Модель помощника", "Assistant model");
         GetKeyButton.Content = L("Получить ключ", "Get an API key");
         FindButton.Content = L("Проверить Ollama", "Check Ollama");
         CancelWorkButton.Content = L("Остановить", "Stop");

@@ -66,7 +66,7 @@ public partial class App : Application
             tray = new Forms.NotifyIcon { Icon = icon, Text = TrayTitle, ContextMenuStrip = menu, Visible = true };
             try
             {
-                assistant = new AssistantHost(cat, ShowReminder, desktop.PlaceChat, settings);
+                assistant = new AssistantHost(cat, ShowReminder, desktop.PlaceChat, settings, OpenSettings);
             }
             catch (Exception error)
             {

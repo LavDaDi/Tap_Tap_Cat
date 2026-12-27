@@ -27,6 +27,7 @@ public partial class AssistantWindow : Window
     private readonly AssistantGoogle google;
     private readonly AssistantVoice voice;
     private readonly AssistantHotkeys hotkeys;
+    private readonly Action? openPetSettings;
     private readonly List<AssistantJob> history;
     private readonly List<string> attachments = [];
     private string petName;
@@ -40,13 +41,14 @@ public partial class AssistantWindow : Window
     private bool changingSelection;
     private Rect? fullBounds;
     private bool fullWasMaximized;
+    private bool darkTheme;
 
     internal bool IsCompact { get; private set; }
 
     internal static string L(string ru, string en) => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ru" ? ru : en;
 
     internal AssistantWindow(AssistantStore store, AssistantRunner runner, AssistantModels models, AssistantGoogle google,
-        AssistantVoice voice, AssistantHotkeys hotkeys, string petName)
+        AssistantVoice voice, AssistantHotkeys hotkeys, string petName, Action? openPetSettings = null)
     {
         this.store = store;
         this.runner = runner;
@@ -54,15 +56,22 @@ public partial class AssistantWindow : Window
         this.google = google;
         this.voice = voice;
         this.hotkeys = hotkeys;
+        this.openPetSettings = openPetSettings;
         this.petName = petName;
+        darkTheme = store.ReadSetting("darkTheme", false);
         InitializeComponent();
+        SizeChanged += (_, _) => PlaceReview();
         Title = $"{petName} · Tap Tap Cat";
         HistoryTitle.Text = L("Поручения", "Tasks");
         NewButton.Content = L("Новое поручение", "New task");
         RemindersButton.Content = L("Напоминания", "Reminders");
         DeleteChatButton.Content = L("Удалить чат", "Delete chat");
         BackButton.Content = L("Назад", "Back");
-        SetupButton.Content = L("Подключения", "Connections");
+        SetupButton.Content = L("Настройки", "Settings");
+        PetSettingsItem.Header = L("Питомец и предпросмотр", "Pet and preview");
+        PetSettingsItem.IsEnabled = openPetSettings is not null;
+        ConnectionsItem.Header = L("Модель и подключения", "Model and connections");
+        RefreshThemeButton();
         ExpandButton.Content = L("Развернуть", "Expand");
         PromptHint.Text = L("Напиши питомцу…", "Message your pet…");
         EmptyHeading.Text = L("Чем помочь?", "How can I help?");
@@ -126,8 +135,8 @@ public partial class AssistantWindow : Window
             }
             else
             {
-                Width = 870;
-                Height = 650;
+                Width = Math.Min(1260, SystemParameters.WorkArea.Width);
+                Height = Math.Min(760, SystemParameters.WorkArea.Height);
                 UpdateLayout();
                 Native.CenterAssistant(new WindowInteropHelper(this).Handle);
             }
@@ -173,10 +182,11 @@ public partial class AssistantWindow : Window
         MinWidth = compact ? 0 : 610;
         MinHeight = compact ? 0 : 480;
         ResizeMode = compact ? ResizeMode.NoResize : ResizeMode.CanResize;
-        ChatLayout.Margin = new Thickness(compact ? 14 : 20);
+        ChatPane.Margin = compact ? new Thickness(12) : new Thickness(22, 16, 22, 18);
         HistoryColumn.Width = new GridLength(compact ? 0 : 212);
         HistoryPane.Visibility = SetupButton.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         ExpandButton.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
+        ThemeButton.Visibility = ActiveModel.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         PetReminder.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
         Refresh();
     }
@@ -310,6 +320,15 @@ public partial class AssistantWindow : Window
             ApprovalText.Text = AssistantRunner.Review(shownApproval);
         bool busy = active is not null;
         var options = Options;
+        ChatTitle.Text = selected?.Title ?? "";
+        ChatTitle.Visibility = selected is null || IsCompact ? Visibility.Collapsed : Visibility.Visible;
+        ActiveModel.Text = options.Kind switch
+        {
+            ModelKind.Gemini => $"Google Gemini · {options.Model}",
+            ModelKind.OpenAI => $"OpenAI · {options.Model}",
+            ModelKind.Ollama => $"Ollama · {options.Model}",
+            _ => L("Таймеры и напоминания", "Timers and reminders")
+        };
         ConnectModelButton.Visibility = !models.IsPaused && options.Kind == ModelKind.None ? Visibility.Visible : Visibility.Collapsed;
         DeleteChatButton.IsEnabled = CanDeleteChat;
         DeleteChatButton.Visibility = selected is null ? Visibility.Collapsed : Visibility.Visible;
@@ -504,6 +523,7 @@ public partial class AssistantWindow : Window
             job.Turns.Add(new("user", text));
             SelectNewJob(job);
             Prompt.Clear();
+            VoiceState.Text = "";
             if (!cancelReminder)
                 attachments.Clear();
             await RunAsync(cancellation => runner.RunAsync(job, options, cancellation));
@@ -602,5 +622,42 @@ public partial class AssistantWindow : Window
             setup.Show();
         }
         setup.Activate();
+    }
+
+    private void OpenSettingsMenu(object sender, RoutedEventArgs e)
+    {
+        SetupButton.ContextMenu.PlacementTarget = SetupButton;
+        SetupButton.ContextMenu.IsOpen = true;
+    }
+
+    private void OpenPetSettings(object sender, RoutedEventArgs e) => openPetSettings?.Invoke();
+
+    private void ToggleTheme(object sender, RoutedEventArgs e)
+    {
+        darkTheme = !darkTheme;
+        DesktopTheme.Apply(darkTheme);
+        store.WriteSetting("darkTheme", darkTheme);
+        RefreshThemeButton();
+    }
+
+    private void RefreshThemeButton() => ThemeButton.Content = darkTheme
+        ? L("Светлая тема", "Light theme") : L("Тёмная тема", "Dark theme");
+
+    private void PlaceReview()
+    {
+        if (ReviewPane is null)
+            return;
+        bool show = EditablePath is not null;
+        bool side = show && !IsCompact && ActualWidth >= 1010;
+        ReviewColumn.Width = new GridLength(side ? 370 : 0);
+        var target = side ? SideReview : InlineReview;
+        var other = side ? InlineReview : SideReview;
+        if (!ReferenceEquals(target.Content, ReviewPane))
+        {
+            other.Content = null;
+            target.Content = ReviewPane;
+        }
+        ReviewPane.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        ReviewScroll.MaxHeight = side ? double.PositiveInfinity : 360;
     }
 }

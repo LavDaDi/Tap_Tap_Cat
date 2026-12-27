@@ -132,20 +132,19 @@ public partial class AssistantWindow
         FilePreviewPath.Text = preview?.Original.Path ?? "";
         string diff = preview?.Diff ?? "";
         if (FilePreviewDiff.Text != diff)
-        {
             FilePreviewDiff.Text = diff;
-            if (preview is not null)
-            {
-                int firstChange = Array.FindIndex(diff.Split('\n'), line => line.StartsWith("- ") || line.StartsWith("+ "));
-                if (firstChange > 2 && firstChange < FilePreviewDiff.LineCount)
-                    FilePreviewDiff.ScrollToLine(firstChange - 2);
-            }
-        }
         ApplyFileButton.Content = L("Применить к исходнику", "Apply to original");
         DeclineFileButton.Content = L("Отклонить", "Discard");
         ApplyFileButton.IsEnabled = !busy && !models.IsPaused;
         DeclineFileButton.IsEnabled = !busy;
         RefreshProjectPreview(busy);
+        ReviewHeading.Text = L("Правки", "Changes");
+        int count = EditProject ? ProjectChanges.Items.Count : preview is null ? 0 : 1;
+        ReviewSummary.Text = count == 0 ? L("Предложенные правки появятся здесь.", "Proposed changes will appear here.")
+            : L($"Файлов с правками: {count}", $"Files changed: {count}");
+        if (count > 0 && !busy)
+            State.Text = L("Ждёт проверки правок", "Awaiting review");
+        PlaceReview();
     }
 
     private static string ShortFileName(string name)
@@ -178,6 +177,7 @@ public partial class AssistantWindow
         job.Turns.Add(new("user", request));
         SelectNewJob(job);
         Prompt.Clear();
+        VoiceState.Text = "";
         await RunAsync(async cancellation =>
         {
             job.Status = JobStatus.Working;

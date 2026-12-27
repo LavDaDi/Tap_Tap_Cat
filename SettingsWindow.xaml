@@ -2,18 +2,18 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:TapTapCat"
-        Title="Настройки Tap Tap Cat" Width="856" MinWidth="740" Height="668" MinHeight="540"
-        WindowStartupLocation="CenterScreen" Background="{StaticResource Paper}" Foreground="{StaticResource Ink}"
+        Title="Настройки Tap Tap Cat" Width="950" MinWidth="740" Height="730" MinHeight="540"
+        WindowStartupLocation="CenterScreen" Background="{DynamicResource Paper}" Foreground="{DynamicResource Ink}"
         FontFamily="Segoe UI" FontSize="14">
     <Window.Resources>
         <Style TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
             <Setter Property="Margin" Value="0,3,0,9" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
         </Style>
-        <Style TargetType="Label">
+        <Style TargetType="Label" BasedOn="{StaticResource {x:Type Label}}">
             <Setter Property="Padding" Value="0,3" />
         </Style>
-        <Style TargetType="CheckBox">
+        <Style TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
             <Setter Property="Margin" Value="0,4,0,4" />
         </Style>
         <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
@@ -25,7 +25,7 @@
     <DockPanel Margin="24">
         <TextBlock DockPanel.Dock="Top" Style="{StaticResource Heading}" Text="Настройки питомца" Margin="0,0,0,16" />
         <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
-            <TextBlock x:Name="StatusText" Foreground="#775264" TextWrapping="Wrap" Margin="0,0,0,8"
+            <TextBlock x:Name="StatusText" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,0,0,8"
                        AutomationProperties.LiveSetting="Polite" />
             <DockPanel LastChildFill="False">
                 <Button DockPanel.Dock="Left" Click="Reset" Margin="0">Сбросить</Button>
@@ -41,18 +41,39 @@
                 <ColumnDefinition Width="22" />
                 <ColumnDefinition Width="356" />
             </Grid.ColumnDefinitions>
-            <TabControl Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}">
+            <TabControl Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}">
                 <TabItem Header="Внешний вид">
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <StackPanel Margin="14">
                             <Label Target="{Binding ElementName=CharacterChoice}">Персонаж</Label>
-                            <ComboBox x:Name="CharacterChoice" SelectionChanged="RefreshPreview" />
+                            <ListBox x:Name="CharacterChoice" SelectionChanged="RefreshPreview" Background="Transparent"
+                                     BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                <ListBox.ItemsPanel>
+                                    <ItemsPanelTemplate><UniformGrid Columns="3" /></ItemsPanelTemplate>
+                                </ListBox.ItemsPanel>
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+                                        <Setter Property="Margin" Value="1,2" />
+                                        <Setter Property="Padding" Value="4,5" />
+                                    </Style>
+                                </ListBox.ItemContainerStyle>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel>
+                                            <Viewbox Height="42" Margin="0,0,0,3" IsHitTestVisible="False">
+                                                <local:CatSprite Loaded="ShowCharacterThumbnail" />
+                                            </Viewbox>
+                                            <TextBlock Text="{Binding Label}" TextAlignment="Center" FontSize="12" TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
                             <StackPanel x:Name="CustomAvatarOptions" Visibility="Collapsed" Margin="0,0,0,9">
                                 <WrapPanel>
                                     <Button x:Name="ChooseAvatarButton" Click="ChooseAvatar" Margin="0,0,8,4">Загрузить PNG…</Button>
                                     <Button x:Name="RemoveAvatarButton" Click="RemoveAvatar" Margin="0,0,0,4">Удалить</Button>
                                 </WrapPanel>
-                                <TextBlock Text="Прозрачный фон PNG сохранится." TextWrapping="Wrap" Foreground="#685461" />
+                                <TextBlock Text="Прозрачный фон PNG сохранится." TextWrapping="Wrap" Foreground="{DynamicResource Muted}" />
                             </StackPanel>
                             <Label Target="{Binding ElementName=PetName}">Имя питомца</Label>
                             <TextBox x:Name="PetName" TextChanged="RefreshPreviewName" MinHeight="29"
@@ -90,27 +111,23 @@
                     </ScrollViewer>
                 </TabItem>
             </TabControl>
-            <Border Grid.Column="2" Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}"
+            <Border Grid.Column="2" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}"
                     BorderThickness="1" CornerRadius="18" Padding="14">
             <ScrollViewer VerticalScrollBarVisibility="Auto">
             <StackPanel>
+                <TextBlock Text="Предпросмотр" Foreground="{DynamicResource Muted}" FontSize="12" Margin="2,0,2,4" />
                 <TextBlock x:Name="PreviewName" Style="{StaticResource Heading}" FontSize="22" Margin="2,0,2,11"
                            TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite" />
-                <Border Height="274" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                <Border Height="274" BorderBrush="{DynamicResource Line}" BorderThickness="1"
                         CornerRadius="14" ClipToBounds="True">
-                    <Border.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#F6DEC8" Offset="0" />
-                            <GradientStop Color="#ECD8E8" Offset="1" />
-                        </LinearGradientBrush>
-                    </Border.Background>
+                    <Border.Background><DynamicResource ResourceKey="Tint" /></Border.Background>
                     <Grid x:Name="PreviewArea" SizeChanged="ResizePreview">
                         <Ellipse Width="186" Height="186" Fill="#55FFFBF5" IsHitTestVisible="False" />
                         <local:CatSprite x:Name="Preview" HorizontalAlignment="Center" VerticalAlignment="Bottom"
                                          IsHitTestVisible="False" />
                         <TextBlock x:Name="EmptyAvatarPreview" Text="Загрузи PNG для предпросмотра"
                                    HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap"
-                                   TextAlignment="Center" Margin="16" Foreground="#685461" Visibility="Collapsed" />
+                                   TextAlignment="Center" Margin="16" Foreground="{DynamicResource Muted}" Visibility="Collapsed" />
                         <Border VerticalAlignment="Bottom" BorderBrush="#BAAABC" BorderThickness="0,0,0,1"
                                 IsHitTestVisible="False" />
                         <local:AccessoryEditor x:Name="AccessoryEditor" />
@@ -137,7 +154,7 @@
                 </Border>
                 <Label Target="{Binding ElementName=PoseChoice}" Margin="0,8,0,0">Поза в предпросмотре</Label>
                 <ComboBox x:Name="PoseChoice" SelectionChanged="RefreshPreview" />
-                <TextBlock x:Name="AccessoryHelp" Margin="0,8,0,0" TextWrapping="Wrap" Foreground="#685461"
+                <TextBlock x:Name="AccessoryHelp" Margin="0,8,0,0" TextWrapping="Wrap" Foreground="{DynamicResource Muted}"
                            Visibility="Collapsed" />
                 <Button x:Name="ResetPlacement" Click="ResetAccessoryPlacement" HorizontalAlignment="Left"
                         Margin="0,8,0,0" Visibility="Collapsed">Сбросить правки аксессуара</Button>

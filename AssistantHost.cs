@@ -18,18 +18,21 @@ internal sealed class AssistantHost : IDisposable
     private readonly DispatcherTimer reminders;
     private readonly Action<string> notify;
     private readonly Action<nint> placeChat;
+    private readonly Action openPetSettings;
     private readonly CancellationTokenSource life = new();
     private AssistantWindow? window;
     private PetSettings appearance;
     private CancellationTokenSource? recording;
     private string? hotkeyError;
 
-    internal AssistantHost(CatWindow cat, Action<string> notify, Action<nint> placeChat, PetSettings appearance)
+    internal AssistantHost(CatWindow cat, Action<string> notify, Action<nint> placeChat, PetSettings appearance, Action openPetSettings)
     {
         this.notify = notify;
         this.placeChat = placeChat;
+        this.openPetSettings = openPetSettings;
         this.appearance = appearance;
         store = AssistantStore.ForCurrentUser();
+        DesktopTheme.Apply(store.ReadSetting("darkTheme", false));
         models = new AssistantModels(http) { IsPaused = store.ReadSetting("assistantPaused", false) };
         google = new AssistantGoogle(http, store);
         voice = new AssistantVoice(store.Root);
@@ -47,7 +50,7 @@ internal sealed class AssistantHost : IDisposable
     {
         if (window is null)
         {
-            window = new AssistantWindow(store, runner, models, google, voice, hotkeys, appearance.DisplayName);
+            window = new AssistantWindow(store, runner, models, google, voice, hotkeys, appearance.DisplayName, openPetSettings);
             window.SetPetAppearance(appearance);
         }
         if (hotkeyError is { } error)

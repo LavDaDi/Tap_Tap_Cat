@@ -3,6 +3,7 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Documents;
 using System.Windows.Media;
 
@@ -34,12 +35,14 @@ public sealed class ChatMarkdown : RichTextBox
         BorderThickness = new Thickness(0);
         Padding = new Thickness(0);
         Background = Brushes.Transparent;
+        SetResourceReference(ForegroundProperty, "Ink");
         VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
     }
 
     private void Render(string markdown)
     {
         var document = new FlowDocument { PagePadding = new Thickness(0), LineHeight = 19 };
+        document.SetBinding(TextElement.ForegroundProperty, new Binding(nameof(Foreground)) { Source = this });
         string[] lines = markdown.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
         Paragraph? prose = null;
         for (int i = 0; i < lines.Length; i++)

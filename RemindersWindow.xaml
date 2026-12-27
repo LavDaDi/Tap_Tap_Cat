@@ -3,36 +3,36 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:TapTapCat"
         Width="480" Height="390" MinWidth="335" MinHeight="280"
-        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Background="{StaticResource Paper}" Foreground="{StaticResource Ink}"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Background="{DynamicResource Paper}" Foreground="{DynamicResource Ink}"
         FontFamily="Segoe UI" FontSize="14">
     <DockPanel Margin="18">
-        <Border DockPanel.Dock="Top" Background="{StaticResource Tint}" CornerRadius="14" Padding="10" Margin="0,0,0,12">
+        <Border DockPanel.Dock="Top" Background="{DynamicResource Tint}" CornerRadius="14" Padding="10" Margin="0,0,0,12">
             <DockPanel>
                 <Viewbox DockPanel.Dock="Left" Width="64" Height="55" Margin="0,0,10,0" IsHitTestVisible="False">
                     <local:CatSprite x:Name="Avatar" />
                 </Viewbox>
                 <StackPanel VerticalAlignment="Center">
                     <TextBlock x:Name="Heading" Style="{StaticResource Heading}" FontSize="20" TextWrapping="Wrap" />
-                    <TextBlock x:Name="PetName" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="PetName" Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
             </DockPanel>
         </Border>
         <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
-            <TextBlock x:Name="Status" TextWrapping="Wrap" Foreground="#685461"
+            <TextBlock x:Name="Status" TextWrapping="Wrap" Foreground="{DynamicResource Muted}"
                        AutomationProperties.LiveSetting="Polite" />
             <WrapPanel Margin="0,7,0,0">
                 <Button x:Name="CancelButton" Click="CancelSelected" Padding="10,5" Margin="0,0,8,0" />
                 <Button x:Name="CloseButton" IsCancel="True" Padding="10,5" />
             </WrapPanel>
         </StackPanel>
-        <ListBox x:Name="ReminderList" SelectionChanged="SelectionChanged" Background="{StaticResource Surface}"
-                 BorderBrush="{StaticResource Line}" Padding="4" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+        <ListBox x:Name="ReminderList" SelectionChanged="SelectionChanged" Background="{DynamicResource Surface}"
+                 BorderBrush="{DynamicResource Line}" Padding="4" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
             <ListBox.ItemTemplate>
                 <DataTemplate>
                     <StackPanel Margin="6">
                         <TextBlock Text="{Binding Title}" TextWrapping="Wrap" />
                         <TextBlock Text="{Binding Due.LocalDateTime, StringFormat=g}"
-                                   Foreground="#685461" />
+                                   Foreground="{DynamicResource Muted}" />
                     </StackPanel>
                 </DataTemplate>
             </ListBox.ItemTemplate>

@@ -21,6 +21,7 @@ internal static class UiSmoke
         Exception? failure = null;
         var thread = new Thread(() =>
         {
+            RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             app.Resources.MergedDictionaries.Add(new ResourceDictionary
             {
@@ -212,7 +213,7 @@ internal static class UiSmoke
             {
                 if (!((FrameworkElement)window.FindName("FilePreviewPanel")).IsVisible ||
                     File.ReadAllText(path) != before ||
-                    !((TextBox)window.FindName("FilePreviewDiff")).Text.Contains("+ " + proposal.TrimEnd('\n')))
+                    !((DiffPreview)window.FindName("FilePreviewDiff")).Text.Contains("+ " + proposal.TrimEnd('\n')))
                     throw new InvalidOperationException("The chat must show the specific Gemini edit without writing it. " +
                         store.LoadJobs().First().Turns.Last().Text);
                 Click(window, apply ? "ApplyFileButton" : "DeclineFileButton");
@@ -239,7 +240,7 @@ internal static class UiSmoke
                     throw new InvalidOperationException("The saved edit must be shown as a collapsed card.");
                 card.IsExpanded = true;
                 window.UpdateLayout();
-                if (transcript.ItemTemplate.FindName("AppliedDiff", presenter) is not TextBox shown ||
+                if (transcript.ItemTemplate.FindName("AppliedDiff", presenter) is not DiffPreview shown ||
                     !shown.IsVisible || shown.Text != savedDiff)
                     throw new InvalidOperationException("The expanded card must show the exact applied edit saved to chat history.");
             }
@@ -300,6 +301,36 @@ internal static class UiSmoke
         if (changes.Items.Count != 2 || changes.Items.OfType<ProjectChange>().Any(change => !change.Diff.Contains("updated")) ||
             File.ReadAllText(first).Contains("updated") || File.ReadAllText(second).Contains("updated"))
             throw new InvalidOperationException("Review must show both diffs without writing the files.");
+        var jobs = (ListBox)window.FindName("Jobs");
+        var current = (AssistantJob)jobs.SelectedItem;
+        current.Turns.Add(new("assistant", "Нашёл **два файла**. Сравнения готовы."));
+        window.SetPetName("Пушок");
+        window.Width = 1260;
+        window.UpdateLayout();
+        var review = window.FindName("ReviewPane");
+        if (((ContentControl)window.FindName("SideReview")).Content != review)
+            throw new InvalidOperationException("Wide chat must show review in the right column.");
+        SaveImage(window, (int)window.ActualWidth, (int)window.ActualHeight, "redesign-project-light.png");
+        Click(window, "ThemeButton");
+        window.UpdateLayout();
+        if (!store.ReadSetting("darkTheme", false) || window.Background is not SolidColorBrush { Color.R: 0x19 } ||
+            changes.Items.Count != 2)
+            throw new InvalidOperationException("Dark mode must persist and keep the active review.");
+        var transcript = (ItemsControl)window.FindName("Transcript");
+        if (transcript.ItemContainerGenerator.ContainerFromIndex(transcript.Items.Count - 1) is not ContentPresenter bubble ||
+            transcript.ItemTemplate.FindName("AssistantText", bubble) is not ChatMarkdown reply ||
+            reply.Document.Blocks.FirstBlock is not Paragraph { Foreground: SolidColorBrush { Color.R: 0xED } })
+            throw new InvalidOperationException("Formatted assistant responses must use the dark theme foreground.");
+        if (jobs.ItemContainerGenerator.ContainerFromItem(current) is not ListBoxItem { Foreground: SolidColorBrush { Color.R: 0xED } })
+            throw new InvalidOperationException("Task history must use the dark theme foreground.");
+        SaveImage(window, (int)window.ActualWidth, (int)window.ActualHeight, "redesign-project-dark.png");
+        Click(window, "ThemeButton");
+        window.Width = 860;
+        window.UpdateLayout();
+        if (((ContentControl)window.FindName("InlineReview")).Content != review || changes.Items.Count != 2)
+            throw new InvalidOperationException("Narrow chat must preserve the review inline.");
+        window.Width = 1260;
+        window.UpdateLayout();
 
         File.AppendAllText(second, "// external change\n");
         Click(window, "ApplyProjectButton");
@@ -348,7 +379,7 @@ internal static class UiSmoke
         var settings = new SettingsWindow(initial, store.Save);
         settings.Show();
         settings.UpdateLayout();
-        var character = (ComboBox)settings.FindName("CharacterChoice");
+        var character = (ListBox)settings.FindName("CharacterChoice");
         var coat = (ComboBox)settings.FindName("CoatChoice");
         var pose = (ComboBox)settings.FindName("PoseChoice");
         var name = (TextBox)settings.FindName("PetName");
@@ -430,7 +461,7 @@ internal static class UiSmoke
 
         var settings = new SettingsWindow(store.Load(), store.Save);
         settings.Show();
-        var choice = (ComboBox)settings.FindName("CharacterChoice");
+        var choice = (ListBox)settings.FindName("CharacterChoice");
         var apply = (Button)settings.FindName("ApplyButton");
         choice.SelectedValue = PetCharacter.Custom;
         if (apply.IsEnabled)
@@ -485,7 +516,7 @@ internal static class UiSmoke
 
         var reopened = new SettingsWindow(dormant, store.Save);
         reopened.Show();
-        ((ComboBox)reopened.FindName("CharacterChoice")).SelectedValue = PetCharacter.Custom;
+        ((ListBox)reopened.FindName("CharacterChoice")).SelectedValue = PetCharacter.Custom;
         CustomAvatarImage.SavePng(original, source);
         reopened.ImportAvatar(source);
         Click(reopened, "ApplyButton");
