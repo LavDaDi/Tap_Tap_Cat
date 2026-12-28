@@ -17,6 +17,7 @@ internal sealed class AssistantHost : IDisposable
     private readonly AssistantRunner runner;
     private readonly DispatcherTimer reminders;
     private readonly Action<string> notify;
+    private readonly Action<string, Action> notifyCompletion;
     private readonly Action<nint> placeChat;
     private readonly Action openPetSettings;
     private readonly CancellationTokenSource life = new();
@@ -25,9 +26,11 @@ internal sealed class AssistantHost : IDisposable
     private CancellationTokenSource? recording;
     private string? hotkeyError;
 
-    internal AssistantHost(CatWindow cat, Action<string> notify, Action<nint> placeChat, PetSettings appearance, Action openPetSettings)
+    internal AssistantHost(CatWindow cat, Action<string> notify, Action<string, Action> notifyCompletion,
+        Action<nint> placeChat, PetSettings appearance, Action openPetSettings)
     {
         this.notify = notify;
+        this.notifyCompletion = notifyCompletion;
         this.placeChat = placeChat;
         this.openPetSettings = openPetSettings;
         this.appearance = appearance;
@@ -52,6 +55,7 @@ internal sealed class AssistantHost : IDisposable
         {
             window = new AssistantWindow(store, runner, models, google, voice, hotkeys, appearance.DisplayName, openPetSettings);
             window.SetPetAppearance(appearance);
+            window.JobCompleted += OnJobCompleted;
         }
         if (hotkeyError is { } error)
         {
@@ -64,6 +68,19 @@ internal sealed class AssistantHost : IDisposable
     internal void Open() => GetWindow().Present();
 
     internal void OpenCompact() => GetWindow().PresentCompact(placeChat);
+
+    internal void RestoreUnreadCompletions()
+    {
+        if (store.LoadJobs().Exists(job => job.UnreadCompletion))
+            GetWindow().ShowUnreadCompletions();
+    }
+
+    private void OnJobCompleted(AssistantJob job)
+    {
+        window!.ShowUnreadCompletions();
+        string id = job.Id;
+        notifyCompletion(job.Title, () => GetWindow().PresentJob(id));
+    }
 
     internal bool IsPaused => models.IsPaused;
 

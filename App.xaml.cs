@@ -27,7 +27,7 @@ public partial class App : Application
     private SettingsWindow? settingsWindow;
     private readonly FocusSession focus = new(TimeProvider.System);
     private FocusNotice? notice;
-    private readonly Queue<string?> pendingNotices = new();
+    private readonly Queue<(string? Message, Action? OpenChat)> pendingNotices = new();
     private long noticeShown;
     private bool quiet;
     private AssistantHost? assistant;
@@ -66,7 +66,8 @@ public partial class App : Application
             tray = new Forms.NotifyIcon { Icon = icon, Text = TrayTitle, ContextMenuStrip = menu, Visible = true };
             try
             {
-                assistant = new AssistantHost(cat, ShowReminder, desktop.PlaceChat, settings, OpenSettings);
+                assistant = new AssistantHost(cat, ShowReminder, ShowTaskCompletion, desktop.PlaceChat, settings, OpenSettings);
+                assistant.RestoreUnreadCompletions();
             }
             catch (Exception error)
             {
@@ -266,7 +267,7 @@ public partial class App : Application
                 desktop!.PlaceNotice(notice.Handle);
         }
         if (notice is null && pendingNotices.TryDequeue(out var nextNotice))
-            ShowNotice(nextNotice);
+            ShowNotice(nextNotice.Message, nextNotice.OpenChat);
         if (focus.Status != FocusStatus.Running && notice is null && pendingNotices.Count == 0)
             focusTimer!.Stop();
     }
@@ -277,17 +278,28 @@ public partial class App : Application
         focusTimer!.Start();
     }
 
-    private void ShowNotice(string? message = null)
+    private void ShowTaskCompletion(string title, Action openChat)
     {
-        if (message is null && !cat!.IsVisible)
+        ShowNotice(title, openChat);
+        if (notice is not null)
+            focusTimer!.Start();
+    }
+
+    private void ShowNotice(string? message = null, Action? openChat = null)
+    {
+        if ((message is null || openChat is not null) && !cat!.IsVisible)
             return;
 
         if (notice is not null)
         {
-            pendingNotices.Enqueue(message);
+            pendingNotices.Enqueue((message, openChat));
             return;
         }
-        notice = new FocusNotice(settings, message);
+        notice = new FocusNotice(settings, message, openChat is null ? null : () =>
+        {
+            DismissNotice();
+            openChat();
+        });
         desktop!.PlaceNotice(notice.Handle);
         notice.Show();
         desktop.PlaceNotice(notice.Handle);

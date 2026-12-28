@@ -141,13 +141,41 @@ internal static class UiSmoke
                     Console.WriteLine("PASS WPF separate cloud defaults and automatic Ollama model selection and connection");
                     await CheckFileEditAsync(window, root, store, chatApi);
                     await CheckProjectAsync(window, root, store);
+                    await CheckCreationAccessAsync(window, root, store);
                     await CheckCommandReviewAsync(window, root, store);
+                    string interruptedId = await PauseProjectAsync(window, root, store);
+                    var uncertain = new AssistantJob
+                    {
+                        Title = "Interrupted side effect",
+                        Status = JobStatus.Working,
+                        ExternalInProgress = true,
+                        EditProject = true,
+                        EditablePath = Path.Combine(root, "project"),
+                        ProjectCheckpoint = store.LoadJobs().Single(job => job.Id == interruptedId).ProjectCheckpoint
+                    };
+                    store.Save(uncertain);
+                    window.Exit();
+                    window = new AssistantWindow(store, runner, models, google, new AssistantVoice(root), hotkeys, pet.DisplayName);
+                    window.Present();
+                    window.UpdateLayout();
+                    var reopenedJobs = (ListBox)window.FindName("Jobs");
+                    if (reopenedJobs.Items.OfType<AssistantJob>().Single(job => job.Id == uncertain.Id).Status != JobStatus.Uncertain)
+                        throw new InvalidOperationException("An interrupted side effect must require inspection after restart.");
+                    reopenedJobs.SelectedItem = reopenedJobs.Items.OfType<AssistantJob>().Single(job => job.Id == interruptedId);
+                    Click(window, "ResumeButton");
+                    await WaitForProjectAsync(() => store.LoadJobs().Single(job => job.Id == interruptedId).Status == JobStatus.Done);
+                    if (File.ReadAllLines(Path.Combine(root, "project", "command-marker")).Single() != "ok" ||
+                        store.LoadJobs().Single(job => job.Id == interruptedId).Turns.Last().Text != "Recovered with both clarifications.")
+                        throw new InvalidOperationException("Reopening must apply both saved clarifications without rerunning the command.");
+                    Console.WriteLine("PASS WPF pause at a command boundary and reopen without rerunning the command");
                     CheckMarkdown();
 
                     window.UpdateLayout();
                     SaveImage(window, (int)window.ActualWidth, (int)window.ActualHeight, "assistant-smoke-window.png");
+                    CheckCompletionNotifications(window, store, pet);
                     window.Exit();
                     cat.Close();
+                    await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                     Console.WriteLine("PASS WPF chat executes a typed timer and leaves dictated text editable");
                     Console.WriteLine("PASS WPF mini-chat shows avatar and next reminder, expand keeps thread and draft");
                     Console.WriteLine("PASS WPF typed cancellation, back, delete-and-keep, and global reminder cancellation");
@@ -162,6 +190,44 @@ internal static class UiSmoke
         thread.Join();
         if (failure is not null)
             throw new InvalidOperationException("WPF integration test failed.", failure);
+    }
+
+    private static void CheckCompletionNotifications(AssistantWindow window, AssistantStore store, PetSettings pet)
+    {
+        var completions = new System.Collections.Generic.List<AssistantJob>();
+        window.JobCompleted += job =>
+        {
+            completions.Add(job);
+            window.ShowUnreadCompletions();
+        };
+        var prompt = (TextBox)window.FindName("Prompt");
+        Click(window, "NewButton");
+        window.Hide();
+        prompt.Text = "напомни через 25 минут проверить первый отчёт";
+        Click(window, "SendButton");
+        if (window.WindowState != WindowState.Minimized || !window.IsVisible || window.TaskbarItemInfo.Overlay is null)
+            throw new InvalidOperationException("A background completion must show a badge on the minimized chat window.");
+
+        Click(window, "NewButton");
+        prompt.Text = "напомни через 30 минут проверить второй отчёт";
+        Click(window, "SendButton");
+        if (completions.Count != 2 || store.LoadJobs().Count(job => job.UnreadCompletion) != 2)
+            throw new InvalidOperationException("Two background completions must be saved as unread.");
+
+        var notice = new FocusNotice(pet, completions[0].Title, () => window.PresentJob(completions[0].Id));
+        notice.Show();
+        Click(notice, "OpenChatButton");
+        notice.Close();
+        var jobs = (ListBox)window.FindName("Jobs");
+        if (jobs.SelectedItem != completions[0] || window.WindowState == WindowState.Minimized ||
+            store.LoadJobs().Single(job => job.Id == completions[0].Id).UnreadCompletion ||
+            window.TaskbarItemInfo.Overlay is null)
+            throw new InvalidOperationException("Clicking a notification must read only its own chat.");
+
+        jobs.SelectedItem = completions[1];
+        if (window.TaskbarItemInfo.Overlay is not null || store.LoadJobs().Any(job => job.UnreadCompletion))
+            throw new InvalidOperationException("Reading the last chat must clear the badge.");
+        Console.WriteLine("PASS WPF task completion badge and notification open the matching chat");
     }
 
     private static async Task CheckFileEditAsync(AssistantWindow window, string root, AssistantStore store, FakeApi api)
@@ -362,6 +428,8 @@ internal static class UiSmoke
         if (File.ReadAllText(first).Contains("updated") || !File.ReadAllText(second).Contains("external change"))
             throw new InvalidOperationException("A stale file must block application of the whole change set.");
 
+        Click(window, "NewButton");
+        window.SetEditableFile(project, project: true);
         autoApply.IsChecked = true;
         autoApply.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
         await Request();
@@ -372,12 +440,14 @@ internal static class UiSmoke
         Console.WriteLine("PASS WPF project search, multiple diffs, stale-set protection and auto-apply");
 
         const string creation = "Create the setup guide and an empty folder.";
+        autoApply.IsChecked = false;
+        autoApply.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
         string examples = Path.Combine(project, "examples");
         string docs = Path.Combine(project, "docs");
         await Request(creation);
         if (changes.Items.Count != 4 || Directory.Exists(examples) || Directory.Exists(docs) ||
             !changes.Items.OfType<ProjectChange>().Any(change => change.Kind == ProjectChangeKind.File && change.Diff == "+ # Setup"))
-            throw new InvalidOperationException("Creation must preview the file and all folders before any write, even with auto-apply.");
+            throw new InvalidOperationException("Manual mode must preview the file and all folders before any write.");
         Click(window, "DeclineProjectButton");
         if (Directory.Exists(docs) || Directory.Exists(examples))
             throw new InvalidOperationException("Discard must leave the project untouched.");
@@ -389,6 +459,10 @@ internal static class UiSmoke
             throw new InvalidOperationException("An occupied destination must block the whole creation set.");
         File.Delete(examples);
 
+        Click(window, "NewButton");
+        window.SetEditableFile(project, project: true);
+        autoApply.IsChecked = false;
+        autoApply.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
         await Request(creation);
         Click(window, "ApplyProjectButton");
         var sendAfterApproval = (Button)window.FindName("SendButton");
@@ -399,6 +473,62 @@ internal static class UiSmoke
             store.LoadJobs().First().Turns.Last().Text != "Created and verified the setup guide.")
             throw new InvalidOperationException("Apply must resume the task and verify the saved content.");
         Console.WriteLine("PASS WPF file and folder creation preview, discard, collision protection and apply");
+    }
+
+    private static async Task CheckCreationAccessAsync(AssistantWindow window, string root, AssistantStore store)
+    {
+        var access = (ComboBox)window.FindName("CatAccessPicker");
+        var autoApply = (CheckBox)window.FindName("AutoApplyFileEdits");
+        var preview = (FrameworkElement)window.FindName("ProjectPreviewPanel");
+        var send = (Button)window.FindName("SendButton");
+        int sequence = 0;
+        foreach (int mode in new[] { 0, 1 })
+        foreach (var (automatic, suffix, shouldSave) in new[]
+        {
+            (false, ".", false),
+            (true, ".", true),
+            (true, ", but ask me first.", false),
+            (true, ". Покажи предпросмотр.", false)
+        })
+        {
+            string project = Path.Combine(root, $"creation-policy-{++sequence}");
+            Directory.CreateDirectory(project);
+            string original = Path.Combine(project, "existing.md");
+            string created = Path.Combine(project, "nested", "new.md");
+            string empty = Path.Combine(project, "empty");
+            File.WriteAllText(original, "original\n");
+            Click(window, "NewButton");
+            window.SetEditableFile(project, project: true);
+            access.SelectedIndex = mode;
+            autoApply.IsChecked = automatic;
+            autoApply.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+            ((TextBox)window.FindName("Prompt")).Text = "Creation policy" + suffix;
+            Click(window, "SendButton");
+            await WaitForProjectAsync(() => send.IsEnabled);
+            var job = store.LoadJobs().First();
+            if (job.Status != JobStatus.Done || preview.IsVisible == shouldSave ||
+                File.Exists(created) != shouldSave || Directory.Exists(empty) != shouldSave ||
+                File.ReadAllText(original) != (shouldSave ? "updated\n" : "original\n") ||
+                job.Turns.Count(turn => turn.FileEdit is not null) != (shouldSave ? 4 : 0))
+                throw new InvalidOperationException($"Unexpected project file policy for mode {mode}, auto-apply {automatic}, request {suffix}.");
+        }
+        string clarifiedProject = Path.Combine(root, "creation-policy-clarified");
+        Directory.CreateDirectory(clarifiedProject);
+        Click(window, "NewButton");
+        window.SetEditableFile(clarifiedProject, project: true);
+        access.SelectedIndex = 1;
+        var prompt = (TextBox)window.FindName("Prompt");
+        prompt.Text = "Run Start-Sleep -Milliseconds 750, then предложи создать notes.md.";
+        Click(window, "SendButton");
+        await WaitForProjectAsync(() => store.LoadJobs().First().ExternalInProgress);
+        prompt.Text = "Create summary.md instead.";
+        PressEnter(prompt);
+        await WaitForProjectAsync(() => send.IsEnabled);
+        if (preview.IsVisible || File.Exists(Path.Combine(clarifiedProject, "notes.md")) ||
+            File.ReadAllText(Path.Combine(clarifiedProject, "summary.md")) != "Second version")
+            throw new InvalidOperationException("The clarified creation must auto-apply the new file without showing the obsolete preview.");
+        access.SelectedIndex = 0;
+        Console.WriteLine("PASS WPF mixed edits and creations with auto-apply on/off and explicit review in both access modes");
     }
 
     private static async Task CheckCommandReviewAsync(AssistantWindow window, string root, AssistantStore store)
@@ -462,7 +592,79 @@ internal static class UiSmoke
         if (progress.IsVisible || !File.Exists(marker) || completed.Status != JobStatus.Failed ||
             !completed.Steps.Any(step => step.StartsWith("Exit code: 0", StringComparison.Ordinal)))
             throw new InvalidOperationException("Progress and the saved command result must survive a model failure.");
+        Click(window, "ResumeButton");
+        await WaitForProjectAsync(() => store.LoadJobs().First().Status == JobStatus.Done);
+        if (File.ReadAllLines(marker).Single() != "ok")
+            throw new InvalidOperationException("Resuming after a model failure must not execute a completed command again.");
+        File.Delete(marker);
+        prompt.Text = "Fix the command-marker workflow, but ask me first.";
+        Click(window, "SendButton");
+        await WaitFor(() => panel.IsVisible);
+        var pause = (Button)window.FindName("PauseTaskButton");
+        if (send.IsVisible || !pause.IsVisible || window.FindName("StopButton") is not null ||
+            pause.Content is not System.Windows.Shapes.Path || send.Content is not System.Windows.Shapes.Path)
+            throw new InvalidOperationException("The composer must replace the send icon with pause and have no stop button.");
+        prompt.Text = "остановить действия";
+        prompt.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(prompt), 0, Key.Enter)
+        {
+            RoutedEvent = Keyboard.PreviewKeyDownEvent
+        });
+        await WaitFor(() => send.IsEnabled);
+        var cancelled = store.LoadJobs().First();
+        if (cancelled.Status != JobStatus.Cancelled || cancelled.ProjectCheckpoint is not null ||
+            File.Exists(marker) || ((Button)window.FindName("ResumeButton")).IsVisible)
+            throw new InvalidOperationException("A typed stop must discard pending approval without running the command.");
+
+        prompt.Text = "Clarify the command-marker approval.";
+        access.SelectedIndex = 0;
+        Click(window, "SendButton");
+        await WaitFor(() => panel.IsVisible);
+        prompt.Text = "Do not run the pending command.";
+        PressEnter(prompt);
+        await WaitFor(() => send.IsEnabled);
+        if (File.Exists(marker) || panel.IsVisible || store.LoadJobs().First().Turns.Last().Text != "Pending command skipped.")
+            throw new InvalidOperationException("The clarification must invalidate the old approval and guide the next model reply.");
+        access.SelectedIndex = 1;
         Console.WriteLine("PASS WPF project command review, denial, direct authorization and saved access mode");
+    }
+
+    private static async Task<string> PauseProjectAsync(AssistantWindow window, string root, AssistantStore store)
+    {
+        string project = Path.Combine(root, "project");
+        File.Delete(Path.Combine(project, "command-marker"));
+        Click(window, "NewButton");
+        window.SetEditableFile(project, project: true);
+        ((TextBox)window.FindName("Prompt")).Text = "Run the command-marker workflow for pause and restart.";
+        Click(window, "SendButton");
+        await WaitForProjectAsync(() => store.LoadJobs().First().ExternalInProgress);
+        var prompt = (TextBox)window.FindName("Prompt");
+        prompt.Text = "Keep the first completed step.";
+        PressEnter(prompt);
+        if (store.LoadJobs().First().ProjectCheckpoint?.Clarifications.LastOrDefault() != "Keep the first completed step.")
+            throw new InvalidOperationException("Clarification must persist immediately while the command is running.");
+        Click(window, "PauseTaskButton");
+        await WaitForProjectAsync(() => store.LoadJobs().First().Status == JobStatus.Paused);
+        prompt.Text = "Finish without adding more output.";
+        PressEnter(prompt);
+        var saved = store.LoadJobs().First();
+        if (saved.ExternalInProgress || saved.Status != JobStatus.Paused ||
+            saved.ProjectCheckpoint?.CompletedCommands.Count != 1 || saved.ProjectCheckpoint.Clarifications.Count != 2)
+            throw new InvalidOperationException("Pause must persist the completed action and its result before stopping.");
+        return saved.Id;
+    }
+
+    private static void PressEnter(TextBox prompt) =>
+        prompt.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(prompt), 0, Key.Enter)
+        {
+            RoutedEvent = Keyboard.PreviewKeyDownEvent
+        });
+
+    private static async Task WaitForProjectAsync(Func<bool> done)
+    {
+        for (int attempt = 0; !done() && attempt < 250; attempt++)
+            await Task.Delay(20);
+        if (!done())
+            throw new InvalidOperationException("Timed out waiting for the saved project task.");
     }
 
     private static void CheckMarkdown()

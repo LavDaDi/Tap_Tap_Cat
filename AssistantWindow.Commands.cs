@@ -60,8 +60,9 @@ public partial class AssistantWindow
     }
 
     private async Task<string?> ExecuteProjectCommandAsync(AssistantJob job, ToolCall call, string root, string request,
-        CancellationToken cancellation)
+        CancellationToken cancellation, Action<string> saveResult)
     {
+        int clarificationCount = job.ProjectCheckpoint?.Clarifications.Count ?? 0;
         AssistantProjectCommand command;
         try
         {
@@ -72,16 +73,24 @@ public partial class AssistantWindow
             string value = args.GetProperty(commit ? "message" : "command").GetString()!.Trim();
             if (value.Length == 0 || value.Length > (commit ? 500 : 3000) || value.Contains('\0') ||
                 (commit && (value.Contains('\r') || value.Contains('\n'))))
-                return "Invalid command or commit message.";
+                throw new ArgumentException("Invalid command or commit message.");
             command = commit ? new(root, "git commit -m '" + value.Replace("'", "''") + "'", value) : new(root, value);
         }
         catch (Exception error) when (error is JsonException or ArgumentException)
         {
-            return "Invalid command arguments.";
+            const string invalid = "Invalid command arguments.";
+            saveResult(invalid);
+            runner.Record(job);
+            return invalid;
         }
 
-        if (command.RequiresConfirmation(catAccess, request) &&
+        if ((command.RequiresConfirmation(catAccess, request) ||
+             job.ProjectCheckpoint is { } checkpoint &&
+             ProjectRequiresConfirmation(checkpoint)) &&
             !await ReviewProjectActionAsync(job, call, command.Review, cancellation))
+            return null;
+
+        if (job.ProjectCheckpoint?.Clarifications.Count != clarificationCount)
             return null;
 
         cancellation.ThrowIfCancellationRequested();
@@ -101,15 +110,21 @@ public partial class AssistantWindow
         }
         finally
         {
-            job.ExternalInProgress = false;
             workStage = null;
-            runner.Record(job);
+        }
+        if (result.StartsWith("The command timed out", StringComparison.Ordinal))
+        {
+            job.Status = JobStatus.Uncertain;
+            job.AddStep(result);
+            return null;
         }
         string outcome = result.StartsWith("Exit code: 0", StringComparison.Ordinal)
             ? L("Команда завершилась с кодом 0. Вывод — в деталях поручения.", "Command exited with code 0. See task details for output.")
             : L("Команда завершилась с ошибкой. Вывод — в деталях поручения.", "Command failed. See task details for output.");
         job.AddStep(result);
         job.Turns.Add(new("assistant", outcome));
+        saveResult(result);
+        job.ExternalInProgress = false;
         runner.Record(job);
         return result;
     }
@@ -119,12 +134,19 @@ public partial class AssistantWindow
     {
         var decision = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         projectCommandReview = new(job, call, description, decision);
+        int clarificationCount = job.ProjectCheckpoint?.Clarifications.Count ?? 0;
         job.Pending = call;
         job.Status = JobStatus.Approval;
         runner.Record(job);
         try
         {
-            if (await decision.Task.WaitAsync(cancellation))
+            bool approved = await decision.Task.WaitAsync(cancellation);
+            if ((job.ProjectCheckpoint?.Clarifications.Count ?? 0) != clarificationCount)
+            {
+                job.Status = JobStatus.Working;
+                return false;
+            }
+            if (approved)
                 return true;
             job.Status = JobStatus.Waiting;
             job.Turns.Add(new("assistant", L("Действие отклонено.", "Action declined.")));

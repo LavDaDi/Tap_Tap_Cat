@@ -103,7 +103,18 @@
                     </Grid>
 
                 <DockPanel Margin="10,4,10,8">
-                    <Button x:Name="SendButton" DockPanel.Dock="Right" Click="Send" Style="{StaticResource Primary}" Margin="7,0,0,0" VerticalAlignment="Top" />
+                    <Grid DockPanel.Dock="Right" Margin="7,0,0,0" VerticalAlignment="Top">
+                        <Button x:Name="SendButton" Click="Send" Style="{StaticResource Primary}" Width="38" Height="36" Padding="0">
+                            <Path Width="16" Height="16" Stretch="Uniform" Data="M 2,8 L 8,2 L 14,8 M 8,2 L 8,14"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                        </Button>
+                        <Button x:Name="PauseTaskButton" Click="PauseTask" Style="{StaticResource Primary}"
+                                Width="38" Height="36" Padding="0" Visibility="Collapsed">
+                            <Path Width="13" Height="15" Stretch="Uniform" Data="M 3,1 H 6 V 15 H 3 Z M 9,1 H 12 V 15 H 9 Z"
+                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                        </Button>
+                    </Grid>
                     <WrapPanel>
                     <Button x:Name="AttachButton" Click="ChooseFiles" Margin="0,0,7,5" Padding="9,7">
                         <Viewbox Width="18" Height="18">
@@ -112,14 +123,27 @@
                         </Viewbox>
                     </Button>
                     <StackPanel Orientation="Horizontal" Margin="0,0,7,5">
-                        <Button x:Name="EditFileButton" Click="ChooseProject" AutomationProperties.Name="{Binding Content, RelativeSource={RelativeSource Self}}" />
+                        <Button x:Name="EditFileButton" Click="ChooseProject" Padding="9,7"
+                                AutomationProperties.Name="{Binding Content, RelativeSource={RelativeSource Self}}">
+                            <Button.ContentTemplate>
+                                <DataTemplate>
+                                    <Path Width="18" Height="16" Stretch="Uniform" Data="M 1,4 H 7 L 9,6 H 17 V 15 H 1 Z"
+                                          Stroke="{DynamicResource Plum}" StrokeThickness="1.6" StrokeLineJoin="Round" />
+                                </DataTemplate>
+                            </Button.ContentTemplate>
+                        </Button>
+                        <TextBlock x:Name="SelectedProjectLabel" Text="{Binding Content, ElementName=EditFileButton}"
+                                   ToolTip="{Binding ToolTip, ElementName=EditFileButton}" MaxWidth="125"
+                                   TextTrimming="CharacterEllipsis" Margin="5,0,0,0" VerticalAlignment="Center" />
                         <Button x:Name="ClearEditFileButton" Click="ClearEditFile" Content="×" Padding="8,4" Margin="3,0,0,0" />
                     </StackPanel>
                     <ComboBox x:Name="CatAccessPicker" SelectionChanged="ChangeCatAccess" Margin="0,0,7,5"
                               VerticalAlignment="Top" />
-                    <Button x:Name="ClearButton" Click="ClearFiles" Margin="0,0,7,5" />
-                    <Button x:Name="StopButton" Click="Stop" Margin="0,0,7,5" />
-                    <Button x:Name="ResumeButton" Click="Resume" />
+                    <Button x:Name="ClearButton" Click="ClearFiles" Content="×" Margin="0,0,7,5" />
+                    <Button x:Name="ResumeButton" Click="Resume" Padding="9,7">
+                        <Path x:Name="ResumeIcon" Width="14" Height="14" Stretch="Uniform"
+                              Fill="{DynamicResource Plum}" Data="M 3,1 L 14,8 L 3,15 Z" />
+                    </Button>
                     </WrapPanel>
                 </DockPanel>
                     </StackPanel>

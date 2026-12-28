@@ -134,6 +134,7 @@ public partial class AssistantWindow
         {
             filePreviews.Remove(job.Id);
             projectPreviews.Remove(job.Id);
+            job.ProjectCheckpoint = null;
             job.EditablePath = path;
             job.EditProject = project;
             job.FilePreferences = new();
@@ -171,6 +172,7 @@ public partial class AssistantWindow
         EditFileButton.Content = path is null ? L("Папка проекта", "Project folder")
             : ShortFileName(Path.GetFileName(Path.TrimEndingDirectorySeparator(path)));
         EditFileButton.ToolTip = path;
+        SelectedProjectLabel.Visibility = path is null ? Visibility.Collapsed : Visibility.Visible;
         EditFileButton.IsEnabled = !busy && options.Kind != ModelKind.None;
         ClearEditFileButton.Visibility = path is null ? Visibility.Collapsed : Visibility.Visible;
         ClearEditFileButton.IsEnabled = !busy;
@@ -237,6 +239,7 @@ public partial class AssistantWindow
 
         attachments.Clear();
         AssistantRunner.SkipOutstanding(job);
+        job.ProjectCheckpoint = null;
         deletionTarget = null;
         job.EditablePath = path;
         var context = job.Turns.Where(turn => (turn.Role is "user" or "assistant") && !string.IsNullOrWhiteSpace(turn.Text))
@@ -290,6 +293,7 @@ public partial class AssistantWindow
                             var preview = new FilePreview(original, updated, FileEditDiff.Compare(original.Text, updated));
                             filePreviews[job.Id] = preview;
                             if (job.FilePreferences.AutoApply && !AssistantProjectCommand.UserRequestsConfirmation(request) &&
+                                !AssistantProjectCommand.UserRequestsFilePreview(request) &&
                                 !ApplyFilePreview(job, preview, automatic: true))
                             {
                                 job.Status = JobStatus.Failed;
@@ -313,11 +317,10 @@ public partial class AssistantWindow
                     throw new InvalidOperationException(L("Модель вернула пустой ответ.", "The model returned an empty response."));
                 job.Status = JobStatus.Done;
             }
-            catch (OperationCanceledException) { job.Status = JobStatus.Stopped; }
+            catch (OperationCanceledException) { SetInterruptedStatus(job); }
             catch (Exception error)
             {
-                job.Status = JobStatus.Failed;
-                job.Turns.Add(new("assistant", error.Message));
+                SetProjectFailure(job, error);
             }
             finally { runner.Record(job); }
         });

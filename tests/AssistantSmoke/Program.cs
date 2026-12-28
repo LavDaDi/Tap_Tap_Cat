@@ -507,6 +507,7 @@ sealed class FakeApi(ModelKind provider) : HttpMessageHandler
     public bool Uncertain;
     public bool Revoked;
     public bool CalendarCreate;
+    private bool recoveryOutageSent;
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
@@ -589,6 +590,34 @@ sealed class FakeApi(ModelKind provider) : HttpMessageHandler
             var history = root.GetProperty("contents");
             using var input = JsonDocument.Parse(history[0].GetProperty("parts")[0].GetProperty("text").GetString()!);
             string task = input.RootElement.GetProperty("request").GetString()!;
+            if (task == "Run Start-Sleep -Milliseconds 750, then предложи создать notes.md.")
+            {
+                if (body.Contains("The proposed changes were saved.", StringComparison.Ordinal))
+                    return GeminiReply(GeminiCall("finish_project_task", "done", new { outcome = "completed", summary = "Created." }));
+                if (history.GetArrayLength() == 1)
+                    return GeminiReply(GeminiCall("run_project_command", "sleep", new { command = "Start-Sleep -Milliseconds 750" }));
+                bool revised = body.Contains("Create summary.md instead.", StringComparison.Ordinal);
+                return GeminiReply(GeminiCall("propose_project_edits", "create", new
+                {
+                    changes = new[] { new { kind = "create_file", path = revised ? "summary.md" : "notes.md", content = "Second version" } }
+                }));
+            }
+            if (task.StartsWith("Creation policy", StringComparison.Ordinal))
+            {
+                if (body.Contains("The proposed changes were saved.", StringComparison.Ordinal))
+                    return GeminiReply(GeminiCall("finish_project_task", "done", new { outcome = "completed", summary = "Changes saved." }));
+                if (history.GetArrayLength() == 1)
+                    return GeminiReply(GeminiCall("read_project_file", "original", new { path = "existing.md" }));
+                return GeminiReply(GeminiCall("propose_project_edits", "mixed", new
+                {
+                    changes = new[]
+                    {
+                        new { kind = "edit", path = "existing.md", content = "updated\n" },
+                        new { kind = "create_file", path = "nested/new.md", content = "new\n" },
+                        new { kind = "create_directory", path = "empty", content = "" }
+                    }
+                }));
+            }
             if (task == "Create the setup guide and an empty folder.")
             {
                 if (body.Contains("The proposed changes were saved.", StringComparison.Ordinal))
@@ -611,13 +640,28 @@ sealed class FakeApi(ModelKind provider) : HttpMessageHandler
             }
             if (task.Contains("command-marker", StringComparison.Ordinal))
             {
-                if (task.Contains("503", StringComparison.Ordinal))
-                    return history.GetArrayLength() > 1
-                        ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
-                        : GeminiReply(GeminiCall("run_project_command", "shell", new
-                        {
-                            command = "Start-Sleep -Milliseconds 250; Set-Content command-marker ok"
-                        }));
+                if (task == "Clarify the command-marker approval." && body.Contains("Do not run the pending command.", StringComparison.Ordinal))
+                    return GeminiReply(GeminiCall("finish_project_task", "done",
+                        new { outcome = "completed", summary = "Pending command skipped." }));
+                if (task.Contains("503", StringComparison.Ordinal) || task.Contains("pause and restart", StringComparison.Ordinal))
+                {
+                    if (body.Contains("Already executed before recovery.", StringComparison.Ordinal))
+                    {
+                        string summary = body.Contains("Keep the first completed step.", StringComparison.Ordinal) &&
+                            body.Contains("Finish without adding more output.", StringComparison.Ordinal)
+                            ? "Recovered with both clarifications." : "Recovered.";
+                        return GeminiReply(GeminiCall("finish_project_task", "done", new { outcome = "completed", summary }));
+                    }
+                    if (history.GetArrayLength() > 1 && task.Contains("503", StringComparison.Ordinal) && !recoveryOutageSent)
+                    {
+                        recoveryOutageSent = true;
+                        return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+                    }
+                    return GeminiReply(GeminiCall("run_project_command", "shell", new
+                    {
+                        command = "Start-Sleep -Milliseconds 750; Add-Content command-marker ok"
+                    }));
+                }
                 if (task.Contains("skip verification", StringComparison.Ordinal) &&
                     !body.Contains("explicitly opted out of verification", StringComparison.Ordinal))
                     throw new InvalidOperationException("The model must receive the explicit verification opt-out.");

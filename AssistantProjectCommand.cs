@@ -16,18 +16,23 @@ internal sealed record AssistantProjectCommand(string Root, string Text, string?
     private const int OutputLimit = 8000;
     private const RegexOptions IgnoreCase = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
     private static readonly Regex ConfirmationRequest = new(
-        @"\b(спроси(?:те)?|уточни(?:те)?|запроси(?:те)? подтверждение|согласуй(?:те)? со мной|подтвер[дж][а-яё]* со мной|(?:после|только с) (?:моего |моим )?(?:подтверждения|подтверждением|разрешения|разрешением)|без (?:моего )?(?:подтверждения|разрешения) не|ask(?: me)?|after (?:my )?(?:approval|confirmation|permission)|confirm with me|wait for (?:my )?(?:approval|confirmation))\b",
+        @"\b(спроси(?:те)?|уточни(?:те)? у меня|запроси(?:те)? подтверждение|согласуй(?:те)? со мной|подтвер[дж][а-яё]* со мной|(?:после|только с) (?:моего |моим )?(?:подтверждения|подтверждением|разрешения|разрешением)|без (?:моего )?(?:подтверждения|разрешения) не|ask(?: me)?|after (?:my )?(?:approval|confirmation|permission)|confirm with me|wait for (?:my )?(?:approval|confirmation))\b",
         IgnoreCase);
     private static readonly Regex SkipConfirmation = new(
         @"\b(не (?:спрашивай|спрашивать)|(?:do not|don't) ask)\b",
         IgnoreCase);
     private static readonly Regex ExplicitCommand = new(
         @"^(?:пожалуйста,?\s+|please\s+)?(?:выполни|запусти|введи|run|execute)(?:\s+(?:команду|the command))?\s*[: ]\s*(?<command>.+)$", IgnoreCase);
+    private static readonly Regex NextStep = new(@"(?:,\s*|\s+)(?:затем|а затем|потом|then)\s+", IgnoreCase);
 
     internal string Review => $"{L("Запустить в папке", "Run in folder")}\n{Root}\n\n{Text}";
 
     internal static bool UserRequestsConfirmation(string request) =>
         ConfirmationRequest.IsMatch(SkipConfirmation.Replace(request, ""));
+
+    internal static bool UserRequestsFilePreview(string request) =>
+        Regex.IsMatch(request, @"\b(?:предложи(?:те)? (?:создать|изменить|правки)|покажи(?:те)? (?:предпросмотр|правки перед применением)|show (?:me )?(?:a |the )?preview|preview (?:the )?changes before applying)\b",
+            IgnoreCase);
 
     internal bool RequiresConfirmation(CatAccess access, string request)
     {
@@ -39,6 +44,12 @@ internal sealed record AssistantProjectCommand(string Root, string Text, string?
         string instruction = request.Trim();
         var explicitCommand = ExplicitCommand.Match(instruction);
         string literal = explicitCommand.Success ? explicitCommand.Groups["command"].Value.Trim() : instruction;
+        if (explicitCommand.Success && !string.Equals(Text, literal, StringComparison.Ordinal))
+        {
+            var nextStep = NextStep.Match(literal);
+            if (nextStep.Success)
+                literal = literal[..nextStep.Index].TrimEnd();
+        }
         if (literal.Length >= 2 && literal[0] == '`' && literal[^1] == '`')
             literal = literal[1..^1];
         if (CommitMessage is null && !literal.Contains('\n') && !literal.Contains('\r') &&

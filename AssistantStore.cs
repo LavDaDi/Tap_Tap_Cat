@@ -8,7 +8,7 @@ using Microsoft.Data.Sqlite;
 
 namespace TapTapCat;
 
-internal enum JobStatus { Working, Waiting, Approval, Done, Stopped, Failed, Uncertain }
+internal enum JobStatus { Working, Waiting, Approval, Done, Stopped, Failed, Uncertain, Paused, Cancelled }
 internal enum ModelKind { None, Ollama, OpenAI, Gemini }
 internal sealed record ModelOptions(ModelKind Kind = ModelKind.None, string Model = "", string Key = "");
 internal sealed record JobFile(string Name, string Path);
@@ -22,12 +22,32 @@ internal sealed record ChatTurn(string Role, string Text, ToolCall[]? Calls = nu
 internal sealed record Reminder(string Id, string Title, DateTimeOffset Due, string? JobId);
 internal enum ReminderCancellation { Cancelled, AlreadyNotified, NotActive }
 
+internal sealed record SavedProjectDraft(ChatTurn Reply, Dictionary<string, string> Originals);
+
+internal sealed class ProjectCheckpoint
+{
+    public required string Request { get; init; }
+    public required string Root { get; init; }
+    public required List<ChatTurn> Turns { get; init; }
+    public List<string> Clarifications { get; init; } = [];
+    public int IncludedClarifications { get; set; }
+    public int Steps { get; set; }
+    public int RemainingReads { get; set; } = 28;
+    public int RemainingReadChars { get; set; } = 150_000;
+    public bool ActionFailed { get; set; }
+    public SavedProjectDraft? Draft { get; set; }
+    public Dictionary<string, string> Reads { get; set; } = [];
+    public Dictionary<string, string> FailedCommands { get; init; } = [];
+    public Dictionary<string, string> CompletedCommands { get; init; } = [];
+}
+
 internal sealed class AssistantJob
 {
     public string Id { get; init; } = Guid.NewGuid().ToString("N");
     public string Title { get; init; } = "";
     public DateTimeOffset Created { get; init; } = DateTimeOffset.UtcNow;
     public JobStatus Status { get; set; }
+    public bool UnreadCompletion { get; set; }
     public List<JobFile> Files { get; init; } = [];
     public List<JobFile> Results { get; init; } = [];
     public List<string> Links { get; init; } = [];
@@ -41,6 +61,7 @@ internal sealed class AssistantJob
     public string? EditablePath { get; set; }
     public bool EditProject { get; set; }
     public FileEditPreferences FilePreferences { get; set; } = new();
+    public ProjectCheckpoint? ProjectCheckpoint { get; set; }
 
     internal void AddStep(string text)
     {

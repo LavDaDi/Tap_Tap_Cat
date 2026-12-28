@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using static TapTapCat.AssistantWindow;
 
@@ -15,6 +16,7 @@ internal sealed class EditableFile
     private readonly string lineEnding;
     internal string Path { get; }
     internal string Text { get; }
+    internal string Fingerprint => Convert.ToHexString(SHA256.HashData(original));
 
     private EditableFile(string path, byte[] original, Encoding encoding, string text, string lineEnding)
     {

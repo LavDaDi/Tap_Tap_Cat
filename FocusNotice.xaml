@@ -23,6 +23,19 @@
                            TextTrimming="CharacterEllipsis" />
                 <TextBlock x:Name="Message" TextWrapping="Wrap" />
             </StackPanel>
+            <Button x:Name="OpenChatButton" Grid.ColumnSpan="2" Visibility="Collapsed" Cursor="Hand"
+                    Click="OpenChat" Background="Transparent">
+                <Button.Template>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="HitArea" Background="{TemplateBinding Background}" CornerRadius="10" />
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="HitArea" Property="Background" Value="#10000000" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Button.Template>
+            </Button>
         </Grid>
     </Border>
 </Window>

@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -37,6 +38,9 @@ public partial class AssistantWindow : Window
     private AssistantJob? deletionTarget;
     private ToolCall? shownApproval;
     private CancellationTokenSource? active;
+    private AssistantJob? activeJob;
+    private string? stopRequest;
+    private bool pauseRequested;
     private string? workStage;
     private AssistantSetup? setup;
     private bool exiting;
@@ -81,37 +85,40 @@ public partial class AssistantWindow : Window
         TimerExample.Content = L("Поставь таймер на 30 минут", "Set a timer for 30 minutes");
         ConnectModelButton.Content = L("Настроить модель", "Set up a model");
         PetHeading.Text = petName;
-        SendButton.Content = L("Отправить", "Send");
+        LabelIcon(SendButton, L("Отправить", "Send"));
         AttachButton.ToolTip = L("Приложить файлы", "Attach files");
         System.Windows.Automation.AutomationProperties.SetName(AttachButton, (string)AttachButton.ToolTip);
-        ClearButton.Content = L("Убрать вложения", "Clear attachments");
-        StopButton.Content = L("Остановить", "Stop");
-        ResumeButton.Content = L("Продолжить", "Resume");
+        LabelIcon(ClearButton, L("Убрать вложения", "Clear attachments"));
         ApproveButton.Content = L("Подтвердить действие", "Confirm action");
         DeclineButton.Content = L("Отклонить", "Decline");
         System.Windows.Automation.AutomationProperties.SetName(Prompt, L("Текст просьбы", "Request text"));
         history = store.LoadJobs();
         foreach (var job in history.Where(job => job.Status == JobStatus.Working))
         {
-            job.Status = job.ExternalInProgress ? JobStatus.Uncertain : JobStatus.Stopped;
+            job.Status = job.ExternalInProgress ? JobStatus.Uncertain :
+                job.ProjectCheckpoint is not null ? JobStatus.Paused : JobStatus.Stopped;
             job.ExternalInProgress = false;
             store.Save(job);
         }
         foreach (var job in history.Where(job => job.Status == JobStatus.Approval && IsProjectCommand(job.Pending)))
         {
             job.Pending = null;
-            job.Status = JobStatus.Stopped;
-            job.Turns.Add(new("assistant", L("Команда не запущена. Отправь просьбу заново.", "The command did not run. Send the request again.")));
+            job.Status = job.ProjectCheckpoint is null ? JobStatus.Stopped : JobStatus.Paused;
+            job.Turns.Add(new("assistant", job.ProjectCheckpoint is not null
+                ? L("Команда ждала подтверждения и не была запущена. Нажми «Продолжить».",
+                    "The command was awaiting approval and did not run. Select Resume.")
+                : L("Команда не запущена. Отправь просьбу заново.", "The command did not run. Send the request again.")));
             store.Save(job);
         }
         Jobs.ItemsSource = history;
+        InitializeCompletionNotifications();
         runner.Changed += OnJobChanged;
         Closing += (_, args) =>
         {
             if (!exiting)
             {
                 args.Cancel = true;
-                Hide();
+                HideChat();
             }
         };
         Refresh();
@@ -124,7 +131,7 @@ public partial class AssistantWindow : Window
     internal void RefreshPauseState()
     {
         if (models.IsPaused)
-            active?.Cancel();
+            RequestPause();
         setup?.RefreshPauseState();
         SetVoiceState(models.IsPaused ? L("Помощник на паузе. Таймеры и напоминания доступны.",
             "The assistant is paused. Timers and reminders are available.") : "");
@@ -214,7 +221,7 @@ public partial class AssistantWindow : Window
     {
         if (IsCompact && e.Key == Key.Escape)
         {
-            Hide();
+            HideChat();
             e.Handled = true;
         }
     }
@@ -273,6 +280,7 @@ public partial class AssistantWindow : Window
         deletionTarget = null;
         selected = Jobs.SelectedItem as AssistantJob;
         Refresh();
+        MarkVisibleCompletionRead();
     }
 
     private void NewJob(object sender, RoutedEventArgs e)
@@ -293,6 +301,7 @@ public partial class AssistantWindow : Window
     {
         if (job == selected)
             Refresh();
+        TrackCompletion(job);
     }
 
     private void Refresh()
@@ -308,7 +317,8 @@ public partial class AssistantWindow : Window
             JobStatus.Waiting => L("Ждёт ответа", "Waiting for input"),
             JobStatus.Approval => L("Ждёт подтверждения", "Awaiting confirmation"),
             JobStatus.Done => L("Готово", "Done"),
-            JobStatus.Stopped => L("Остановлено", "Stopped"),
+            JobStatus.Stopped or JobStatus.Cancelled => L("Остановлено", "Stopped"),
+            JobStatus.Paused => L("На паузе. Прогресс сохранён.", "Paused. Progress saved."),
             JobStatus.Uncertain => L("Проверь результат действия перед новым поручением", "Check the outcome before retrying"),
             _ => L("Ошибка", "Failed")
         };
@@ -346,8 +356,14 @@ public partial class AssistantWindow : Window
         DeleteChatButton.Visibility = selected is null ? Visibility.Collapsed : Visibility.Visible;
         RefreshDeletePanel();
         RefreshReminderChoices(busy);
-        StopButton.IsEnabled = busy;
-        StopButton.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        bool workingInThisChat = busy && selected is not null && selected == activeJob;
+        bool canClarify = selected is { ProjectCheckpoint: not null, Status: not JobStatus.Uncertain } &&
+            (!busy || workingInThisChat);
+        PromptHint.Text = canClarify ? L("Уточнить поручение…", "Clarify the task…") : L("Напиши питомцу…", "Message your pet…");
+        LabelIcon(PauseTaskButton, pauseRequested ? L("Ставлю на паузу…", "Pausing…") : L("Пауза", "Pause"));
+        PauseTaskButton.Visibility = workingInThisChat ? Visibility.Visible : Visibility.Collapsed;
+        PauseTaskButton.IsEnabled = !pauseRequested && stopRequest is null;
+        SendButton.Visibility = workingInThisChat ? Visibility.Collapsed : Visibility.Visible;
         ClearButton.Visibility = attachments.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         AttachmentNames.Visibility = ClearButton.Visibility;
         AttachButton.IsEnabled = !busy;
@@ -360,12 +376,15 @@ public partial class AssistantWindow : Window
             (!models.IsPaused || shownApproval?.Name == MoveProjectToDesktopTool);
         DeclineButton.IsEnabled = !busy || reviewingProjectCommand;
         ResumeButton.Visibility = !busy && !models.IsPaused &&
-            (selected?.Status == JobStatus.Uncertain || EditablePath is null && (selected?.Status is JobStatus.Failed or JobStatus.Stopped))
+            (selected?.Status == JobStatus.Uncertain ||
+             selected is { ProjectCheckpoint: not null } recoverable && !projectPreviews.ContainsKey(recoverable.Id) ||
+             EditablePath is null && (selected?.Status is JobStatus.Failed or JobStatus.Stopped))
             ? Visibility.Visible : Visibility.Collapsed;
-        if (selected?.Status == JobStatus.Uncertain)
-            ResumeButton.Content = L("Проверил результат", "I checked the result");
-        else
-            ResumeButton.Content = L("Продолжить", "Resume");
+        bool needsInspection = selected?.Status == JobStatus.Uncertain;
+        LabelIcon(ResumeButton, needsInspection ? L("Проверил результат", "I checked the result") : L("Продолжить", "Resume"));
+        ResumeIcon.Data = System.Windows.Media.Geometry.Parse(needsInspection
+            ? "M 1,7 L 5,11 L 13,2 L 14,3 L 5,14 L 0,8 Z"
+            : "M 3,1 L 14,8 L 3,15 Z");
         AttachmentNames.Text = string.Join(" · ", attachments.Select(Path.GetFileName));
         DataNotice.Text = AssistantModels.CloudName(options.Kind) is { } provider
             ? L($"{provider} получит сообщения, текст прочитанных файлов и вложений, а также результаты инструментов.",
@@ -465,8 +484,10 @@ public partial class AssistantWindow : Window
         projectPreviews.Remove(target.Id);
         changingSelection = true;
         history.Remove(target);
+        completedJobs.Remove(target.Id);
         Jobs.Items.Refresh();
         changingSelection = false;
+        UpdateCompletionBadge();
         NewJob(this, new RoutedEventArgs());
         VoiceState.Text = L("Чат удалён.", "Chat deleted.");
     }
@@ -504,7 +525,19 @@ public partial class AssistantWindow : Window
     }
     private void ClearFiles(object sender, RoutedEventArgs e) { attachments.Clear(); Refresh(); }
 
-    private async void Send(object sender, RoutedEventArgs e) => await SubmitAsync();
+    private static void LabelIcon(Button button, string label)
+    {
+        button.ToolTip = label;
+        System.Windows.Automation.AutomationProperties.SetName(button, label);
+    }
+
+    private async void Send(object sender, RoutedEventArgs e)
+    {
+        if (active is not null)
+            return;
+        Prompt.Focus();
+        await SubmitAsync();
+    }
     private async void PromptKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Enter && Keyboard.Modifiers is ModifierKeys.None or ModifierKeys.Control)
@@ -517,6 +550,18 @@ public partial class AssistantWindow : Window
     private async Task SubmitAsync()
     {
         string text = Prompt.Text.Trim();
+        if (IsStopRequest(text))
+        {
+            StopByRequest(text);
+            return;
+        }
+        if (text.Length > 0 && !LocalRequests.IsReminderCancellation(text) &&
+            selected is { ProjectCheckpoint: { } checkpoint, Status: not JobStatus.Uncertain } jobToClarify &&
+            (active is null || jobToClarify == activeJob))
+        {
+            await SaveProjectClarificationAsync(jobToClarify, checkpoint, text);
+            return;
+        }
         if (active is not null || text.Length == 0 || selected?.Status == JobStatus.Uncertain)
             return;
         var options = Options;
@@ -610,15 +655,70 @@ public partial class AssistantWindow : Window
         if (job.Status == JobStatus.Uncertain)
         {
             AssistantRunner.SkipOutstanding(job);
+            job.ProjectCheckpoint = null;
+            job.ExternalInProgress = false;
             job.Status = JobStatus.Waiting;
             runner.Record(job);
             return;
         }
         var options = Options;
+        if (job.ProjectCheckpoint is not null)
+        {
+            if (options.Kind == ModelKind.None)
+                VoiceState.Text = L("Подключи модель, чтобы продолжить поручение.", "Connect a model to resume the task.");
+            else
+                await RunAsync(cancellation => ResumeProjectAsync(job, options, cancellation));
+            return;
+        }
         if (AllowCalendarCloud(options))
             await RunAsync(cancellation => runner.RunAsync(job, options, cancellation));
     }
-    private void Stop(object sender, RoutedEventArgs e) => active?.Cancel();
+    private static bool IsStopRequest(string text) => Regex.IsMatch(text,
+        @"^(?:пожалуйста,?\s+|please\s+)?(?:стоп|(?:останови(?:ть)?|прекрати|отмени)(?:\s+(?:(?:это|текущее)\s+)?(?:поручение|выполнение|работу|действия|выполнение поручения))?|stop(?:\s+(?:the |this |current )?(?:task|work|actions))?|cancel\s+(?:the |this |current )?task)(?:,? пожалуйста)?[.!]?$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private void StopByRequest(string text)
+    {
+        if (active is not null && selected is { } running && running == activeJob)
+        {
+            Prompt.Clear();
+            stopRequest = text;
+            active.Cancel();
+            Refresh();
+            return;
+        }
+        if (active is null && selected is { } job && job.Status != JobStatus.Uncertain &&
+            (job.ProjectCheckpoint is not null || job.Status == JobStatus.Approval ||
+             projectPreviews.ContainsKey(job.Id) || filePreviews.ContainsKey(job.Id)))
+        {
+            Prompt.Clear();
+            FinishStopRequest(job, text);
+            return;
+        }
+        VoiceState.Text = L("В этом чате нет поручения, которое можно остановить.",
+            "There is no task to stop in this chat.");
+    }
+
+    private void FinishStopRequest(AssistantJob job, string text)
+    {
+        AssistantRunner.SkipOutstanding(job);
+        job.ProjectCheckpoint = null;
+        projectPreviews.Remove(job.Id);
+        filePreviews.Remove(job.Id);
+        job.Turns.Add(new("user", text));
+        if (job.Status != JobStatus.Uncertain)
+            job.Status = JobStatus.Cancelled;
+        job.Turns.Add(new("assistant", job.Status == JobStatus.Uncertain
+            ? L("Поручение остановлено. Проверь результат прерванного действия.", "Task stopped. Check the result of the interrupted action.")
+            : L("Поручение остановлено.", "Task stopped.")));
+        runner.Record(job);
+    }
+
+    private void PauseTask(object sender, RoutedEventArgs e)
+    {
+        Prompt.Focus();
+        RequestPause();
+    }
 
     private async Task RunAsync(Func<CancellationToken, Task> work)
     {
@@ -626,10 +726,23 @@ public partial class AssistantWindow : Window
             return;
         using var cancellation = new CancellationTokenSource();
         active = cancellation;
+        activeJob = selected;
         Refresh();
         try { await work(cancellation.Token); }
         catch (Exception error) { VoiceState.Text = error.Message; }
-        finally { active = null; workStage = null; Refresh(); }
+        finally
+        {
+            var stoppedJob = activeJob;
+            string? request = stopRequest;
+            active = null;
+            activeJob = null;
+            stopRequest = null;
+            workStage = null;
+            pauseRequested = false;
+            if (request is not null && stoppedJob is not null)
+                FinishStopRequest(stoppedJob, request);
+            Refresh();
+        }
     }
 
     private void OpenSetup(object sender, RoutedEventArgs e)

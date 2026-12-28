@@ -190,6 +190,19 @@ internal sealed class AssistantProject
         return snapshot.Text;
     }
 
+    internal void RestoreRead(string relative, string fingerprint)
+    {
+        Read(relative);
+        if (snapshots[relative].Fingerprint != fingerprint)
+        {
+            snapshots.Remove(relative);
+            throw new StaleFileEditException();
+        }
+    }
+
+    internal Dictionary<string, string> ReadFingerprints() =>
+        snapshots.ToDictionary(entry => entry.Key, entry => entry.Value.Fingerprint, StringComparer.OrdinalIgnoreCase);
+
     internal ProjectChange[] Prepare(JsonElement arguments)
     {
         if (!arguments.TryGetProperty("changes", out var changes) || changes.ValueKind != JsonValueKind.Array ||
