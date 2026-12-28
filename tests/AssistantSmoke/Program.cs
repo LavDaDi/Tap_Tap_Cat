@@ -43,6 +43,12 @@ try
     CheckAttachments(root);
     CheckOriginalFileEditing(root);
     CheckProjectCommandAccess(root);
+    string serializedOutput = "#< CLIXML\r\n<Objs xmlns=\"http://schemas.microsoft.com/powershell/2004/04\">" +
+        "<Obj S=\"progress\"><MS><S N=\"Activity\">Preparing modules</S></MS></Obj>" +
+        "<S S=\"Error\">Access denied_x000D__x000A_</S></Objs>";
+    Check(AssistantProjectCommand.CleanPowerShellOutput(serializedOutput) == "Access denied" &&
+        AssistantProjectCommand.CleanPowerShellOutput("#< CLIXML\n<incomplete") == "#< CLIXML\n<incomplete",
+        "command logs drop serialized progress, decode errors and preserve incomplete output");
     string moveSource = Path.Combine(root, "move-source");
     string moveTarget = Path.Combine(root, "move-target");
     Directory.CreateDirectory(moveSource);

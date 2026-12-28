@@ -6,12 +6,156 @@
         WindowStartupLocation="CenterScreen" Background="{DynamicResource Paper}" Foreground="{DynamicResource Ink}"
         FontFamily="Segoe UI" FontSize="14" AllowDrop="True" Drop="DropFiles" PreviewKeyDown="WindowKeyDown">
     <Window.Resources>
+        <Style x:Key="ChatScrollPage" TargetType="RepeatButton">
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RepeatButton"><Border Background="Transparent" /></ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="ScrollBar">
+            <Setter Property="Width" Value="10" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ScrollBar">
+                        <Grid Background="{TemplateBinding Background}">
+                            <Track x:Name="PART_Track" IsDirectionReversed="True">
+                                <Track.DecreaseRepeatButton>
+                                    <RepeatButton x:Name="BeforeThumb" Style="{StaticResource ChatScrollPage}" Command="ScrollBar.PageUpCommand" />
+                                </Track.DecreaseRepeatButton>
+                                <Track.Thumb>
+                                    <Thumb>
+                                        <Thumb.Template>
+                                            <ControlTemplate TargetType="Thumb">
+                                                <Border x:Name="Grip" Margin="2,1" CornerRadius="3"
+                                                        Background="{DynamicResource Muted}" Opacity="0.5" />
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="Grip" Property="Opacity" Value="0.85" />
+                                                    </Trigger>
+                                                    <Trigger Property="IsDragging" Value="True">
+                                                        <Setter TargetName="Grip" Property="Background" Value="{DynamicResource Plum}" />
+                                                        <Setter TargetName="Grip" Property="Opacity" Value="1" />
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                                <Track.IncreaseRepeatButton>
+                                    <RepeatButton x:Name="AfterThumb" Style="{StaticResource ChatScrollPage}" Command="ScrollBar.PageDownCommand" />
+                                </Track.IncreaseRepeatButton>
+                            </Track>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="Orientation" Value="Horizontal">
+                                <Setter TargetName="PART_Track" Property="IsDirectionReversed" Value="False" />
+                                <Setter TargetName="BeforeThumb" Property="Command" Value="ScrollBar.PageLeftCommand" />
+                                <Setter TargetName="AfterThumb" Property="Command" Value="ScrollBar.PageRightCommand" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="Orientation" Value="Horizontal">
+                    <Setter Property="Width" Value="Auto" />
+                    <Setter Property="Height" Value="10" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="PanelDivider" TargetType="GridSplitter">
+            <Setter Property="Width" Value="8" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="VerticalAlignment" Value="Stretch" />
+            <Setter Property="ResizeDirection" Value="Columns" />
+            <Setter Property="ResizeBehavior" Value="PreviousAndNext" />
+            <Setter Property="ShowsPreview" Value="True" />
+            <Setter Property="KeyboardIncrement" Value="16" />
+            <Setter Property="Background" Value="{DynamicResource Line}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="GridSplitter">
+                        <Grid Background="Transparent">
+                            <Border x:Name="Rule" Width="1" HorizontalAlignment="Center" Background="{TemplateBinding Background}" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Rule" Property="Width" Value="3" />
+                                <Setter TargetName="Rule" Property="Background" Value="{DynamicResource Plum}" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Rule" Property="Width" Value="3" />
+                                <Setter TargetName="Rule" Property="Background" Value="{DynamicResource Plum}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <DataTemplate x:Key="JobTemplate">
             <TextBlock x:Name="JobTitle" Text="{Binding Title}" Foreground="{DynamicResource Ink}" TextTrimming="CharacterEllipsis" Margin="4" />
         </DataTemplate>
+        <Style x:Key="TaskLog" TargetType="Expander">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Expander">
+                        <StackPanel>
+                            <ToggleButton IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                                          HorizontalAlignment="Left" Foreground="{TemplateBinding Foreground}"
+                                          AutomationProperties.Name="{Binding Header, RelativeSource={RelativeSource TemplatedParent}}">
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <Border x:Name="LogChip" Background="Transparent" BorderBrush="{DynamicResource Line}"
+                                                BorderThickness="1" CornerRadius="7" Padding="8,4">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Path x:Name="Disclosure" Data="M 2,1 L 6,5 L 2,9"
+                                                      Stroke="{TemplateBinding Foreground}" StrokeThickness="1.4"
+                                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                                      VerticalAlignment="Center" Margin="0,0,6,0" />
+                                                <ContentPresenter VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsChecked" Value="True">
+                                                <Setter TargetName="Disclosure" Property="Data" Value="M 0,3 L 4,7 L 8,3" />
+                                                <Setter TargetName="LogChip" Property="Background" Value="{DynamicResource Surface}" />
+                                            </Trigger>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="LogChip" Property="BorderBrush" Value="{DynamicResource Plum}" />
+                                            </Trigger>
+                                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                                <Setter TargetName="LogChip" Property="BorderBrush" Value="{DynamicResource Plum}" />
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                                <ContentPresenter ContentSource="Header" />
+                            </ToggleButton>
+                            <Border x:Name="LogContent" Visibility="Collapsed" Background="{DynamicResource Shelf}"
+                                    BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8"
+                                    Margin="0,5,0,1" Padding="9,6">
+                                <ContentPresenter />
+                            </Border>
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsExpanded" Value="True">
+                                <Setter TargetName="LogContent" Property="Visibility" Value="Visible" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <DataTemplate x:Key="TaskStepTemplate">
             <TextBox Text="{Binding Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" Padding="0"
-                     BorderThickness="0" Background="Transparent" Foreground="{DynamicResource Muted}" Margin="0,0,0,4" />
+                     BorderThickness="0" Background="Transparent" Foreground="{DynamicResource Ink}" FontSize="12"
+                     Margin="0,2" />
         </DataTemplate>
     </Window.Resources>
     <Grid x:Name="ChatLayout">
@@ -21,10 +165,12 @@
         </Grid.RowDefinitions>
         <Grid.ColumnDefinitions>
             <ColumnDefinition x:Name="HistoryColumn" Width="212" />
-            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition x:Name="ChatColumn" Width="*" />
+            <ColumnDefinition Width="Auto" />
             <ColumnDefinition x:Name="ReviewColumn" Width="0" />
         </Grid.ColumnDefinitions>
-        <Border Grid.ColumnSpan="3" Padding="16,10" Background="{DynamicResource Surface}"
+        <Border Grid.ColumnSpan="5" Padding="16,10" Background="{DynamicResource Surface}"
                 BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
             <Grid>
                 <Grid.ColumnDefinitions>
@@ -54,7 +200,7 @@
                 </StackPanel>
             </Grid>
         </Border>
-        <Border x:Name="HistoryPane" Grid.Row="1" Background="{DynamicResource Shelf}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0" Padding="16">
+        <Border x:Name="HistoryPane" Grid.Row="1" Background="{DynamicResource Shelf}" Padding="16">
         <DockPanel>
             <Button x:Name="DeleteChatButton" DockPanel.Dock="Bottom" Click="ReviewDeleteChat" Margin="0,8,0,0" />
             <StackPanel DockPanel.Dock="Top">
@@ -66,7 +212,9 @@
                      BorderThickness="0" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
         </DockPanel>
         </Border>
-        <DockPanel x:Name="ChatPane" Grid.Row="1" Grid.Column="1" Margin="22,16,22,18">
+        <GridSplitter x:Name="HistoryDivider" Grid.Row="1" Grid.Column="1" Style="{StaticResource PanelDivider}"
+                      DragCompleted="SavePanelSize" KeyUp="SavePanelSizeKey" />
+        <DockPanel x:Name="ChatPane" Grid.Row="1" Grid.Column="2" Margin="18,16,18,18">
             <StackPanel DockPanel.Dock="Top">
                 <TextBlock x:Name="ChatTitle" Style="{StaticResource Heading}" FontSize="24" TextTrimming="CharacterEllipsis" Margin="0,0,0,5" />
                 <DockPanel Margin="0,0,0,4">
@@ -86,8 +234,8 @@
                     <StackPanel>
                     <Grid>
                         <TextBox x:Name="Prompt" MinHeight="58" MaxHeight="110" TextWrapping="Wrap" AcceptsReturn="True"
-                                 Background="Transparent" BorderThickness="0" VerticalScrollBarVisibility="Auto"
-                                 Padding="10,8" PreviewKeyDown="PromptKeyDown" />
+                                 Background="Transparent" BorderThickness="0" VerticalScrollBarVisibility="Hidden"
+                                 Padding="10,8" PreviewKeyDown="PromptKeyDown" PreviewMouseWheel="PromptMouseWheel" />
                         <TextBlock x:Name="PromptHint" Margin="12,9,12,0" Foreground="{DynamicResource Muted}" IsHitTestVisible="False">
                             <TextBlock.Style>
                                 <Style TargetType="TextBlock">
@@ -158,8 +306,8 @@
                             <Button x:Name="TimerExample" Click="UseTimerExample" HorizontalAlignment="Left" />
                         </StackPanel>
                     </Border>
-                    <Expander x:Name="TaskDetails" Visibility="Collapsed" Margin="0,0,6,8">
-                        <ItemsControl x:Name="TaskSteps" Margin="18,5,0,0" ItemTemplate="{StaticResource TaskStepTemplate}" />
+                    <Expander x:Name="TaskDetails" Style="{StaticResource TaskLog}" Visibility="Collapsed" Margin="0,0,6,8">
+                        <ItemsControl x:Name="TaskSteps" ItemTemplate="{StaticResource TaskStepTemplate}" />
                     </Expander>
                     <ItemsControl x:Name="Transcript">
                         <ItemsControl.ItemTemplate>
@@ -187,8 +335,8 @@
                                                          Margin="0,8,0,0" />
                                             </StackPanel>
                                         </Expander>
-                                        <Expander x:Name="RequestDetails" Header="{Binding Text}" Visibility="Collapsed">
-                                            <ItemsControl ItemsSource="{Binding Details}" Margin="18,5,0,0"
+                                        <Expander x:Name="RequestDetails" Header="{Binding Text}" Style="{StaticResource TaskLog}" Visibility="Collapsed">
+                                            <ItemsControl ItemsSource="{Binding Details}"
                                                           ItemTemplate="{StaticResource TaskStepTemplate}" />
                                         </Expander>
                                     </StackPanel>
@@ -245,10 +393,12 @@
                 </StackPanel>
             </ScrollViewer>
         </DockPanel>
-        <ContentControl x:Name="SideReview" Grid.Row="1" Grid.Column="2" HorizontalContentAlignment="Stretch"
+        <GridSplitter x:Name="ReviewDivider" Grid.Row="1" Grid.Column="3" Style="{StaticResource PanelDivider}"
+                      DragCompleted="SavePanelSize" KeyUp="SavePanelSizeKey" Visibility="Collapsed" />
+        <ContentControl x:Name="SideReview" Grid.Row="1" Grid.Column="4" HorizontalContentAlignment="Stretch"
                         VerticalContentAlignment="Stretch">
             <Border x:Name="ReviewPane" Background="{DynamicResource ReviewSurface}" Visibility="Collapsed"
-                    BorderBrush="{DynamicResource Line}" BorderThickness="1,0,0,0" Padding="16">
+                    Padding="16">
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Top">
                         <TextBlock x:Name="ReviewHeading" Style="{StaticResource Heading}" FontSize="21" />

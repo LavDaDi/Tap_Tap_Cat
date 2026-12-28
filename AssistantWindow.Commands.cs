@@ -119,8 +119,8 @@ public partial class AssistantWindow
             return null;
         }
         string outcome = result.StartsWith("Exit code: 0", StringComparison.Ordinal)
-            ? L("Команда завершилась с кодом 0. Вывод — в деталях поручения.", "Command exited with code 0. See task details for output.")
-            : L("Команда завершилась с ошибкой. Вывод — в деталях поручения.", "Command failed. See task details for output.");
+            ? L("Команда выполнена. Вывод — в журнале поручения.", "Command completed. See the task log for output.")
+            : L("Команда завершилась с ошибкой. Вывод — в журнале поручения.", "Command failed. See the task log for output.");
         job.AddStep(result);
         job.Turns.Add(new("assistant", outcome));
         saveResult(result);

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -32,6 +33,10 @@ public partial class AssistantWindow : Window
     private readonly Action? openPetSettings;
     private readonly List<AssistantJob> history;
     private readonly List<string> attachments = [];
+    private readonly ObservableCollection<ChatLine> transcriptLines = [];
+    private AssistantJob? transcriptJob;
+    private double historyWidth;
+    private double reviewWidth;
     private string petName;
     private PetSettings petAppearance = new();
     private AssistantJob? selected;
@@ -65,7 +70,14 @@ public partial class AssistantWindow : Window
         this.openPetSettings = openPetSettings;
         this.petName = petName;
         darkTheme = store.ReadSetting("darkTheme", false);
+        historyWidth = ReadPanelWidth("historyWidth", 212);
+        reviewWidth = ReadPanelWidth("reviewWidth", 370);
         InitializeComponent();
+        Transcript.ItemsSource = transcriptLines;
+        HistoryDivider.ToolTip = L("Ширина списка поручений", "Task list width");
+        ReviewDivider.ToolTip = L("Ширина панели правок", "Changes panel width");
+        System.Windows.Automation.AutomationProperties.SetName(HistoryDivider, (string)HistoryDivider.ToolTip);
+        System.Windows.Automation.AutomationProperties.SetName(ReviewDivider, (string)ReviewDivider.ToolTip);
         InitializeCatAccess();
         SizeChanged += (_, _) => PlaceReview();
         Title = $"{petName} · Tap Tap Cat";
@@ -199,8 +211,7 @@ public partial class AssistantWindow : Window
         MinWidth = compact ? 0 : 610;
         MinHeight = compact ? 0 : 480;
         ResizeMode = compact ? ResizeMode.NoResize : ResizeMode.CanResize;
-        ChatPane.Margin = compact ? new Thickness(12) : new Thickness(22, 16, 22, 18);
-        HistoryColumn.Width = new GridLength(compact ? 0 : 212);
+        ChatPane.Margin = compact ? new Thickness(12) : new Thickness(18, 16, 18, 18);
         HistoryPane.Visibility = SetupButton.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         ExpandButton.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
         ThemeButton.Visibility = ActiveModel.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
@@ -325,7 +336,7 @@ public partial class AssistantWindow : Window
         TaskDetails.Header = L("Общие детали чата", "Chat-wide details");
         TaskSteps.ItemsSource = null;
         TaskDetails.Visibility = Visibility.Collapsed;
-        Transcript.ItemsSource = selected is null ? null : GetChatLines(selected);
+        RefreshTranscript();
         ResultButtons.Children.Clear();
         if (selected is not null)
         {
@@ -390,7 +401,38 @@ public partial class AssistantWindow : Window
             ? L($"{provider} получит сообщения, текст прочитанных файлов и вложений, а также результаты инструментов.",
                 $"{provider} receives messages, text from files and attachments it reads, and tool results.")
             : "";
-        TranscriptScroll.ScrollToEnd();
+    }
+
+    private void RefreshTranscript()
+    {
+        bool switched = transcriptJob != selected;
+        bool follow = switched || TranscriptScroll.ScrollableHeight - TranscriptScroll.VerticalOffset <= 20;
+        ChatLine[] lines = selected is null ? [] : GetChatLines(selected);
+        int common = 0;
+        while (!switched && common < transcriptLines.Count && common < lines.Length &&
+            SameChatLine(transcriptLines[common], lines[common]))
+            common++;
+        if (common == transcriptLines.Count && common == lines.Length && !switched)
+            return;
+
+        transcriptJob = selected;
+        while (transcriptLines.Count > common)
+            transcriptLines.RemoveAt(transcriptLines.Count - 1);
+        for (int index = common; index < lines.Length; index++)
+            transcriptLines.Add(lines[index]);
+        if (follow)
+            TranscriptScroll.ScrollToEnd();
+    }
+
+    private static bool SameChatLine(ChatLine current, ChatLine next) =>
+        (current with { Details = null }) == (next with { Details = null }) &&
+        (current.Details == next.Details || current.Details is { } details && next.Details is { } updated && details.SequenceEqual(updated));
+
+    private void PromptMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        var wheel = new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta) { RoutedEvent = MouseWheelEvent };
+        TranscriptScroll.RaiseEvent(wheel);
+        e.Handled = true;
     }
 
     private bool CanDeleteChat => active is null &&
@@ -780,8 +822,23 @@ public partial class AssistantWindow : Window
         if (ReviewPane is null)
             return;
         bool show = EditablePath is not null;
-        bool side = show && !IsCompact && ActualWidth >= 1010;
-        ReviewColumn.Width = new GridLength(side ? 370 : 0);
+        const double minimumHistory = 166, minimumChat = 340, minimumReview = 238;
+        double width = double.IsFinite(ActualWidth) && ActualWidth > 0 ? ActualWidth : Width;
+        bool side = show && !IsCompact && width >= 1010;
+        HistoryDivider.Visibility = IsCompact ? Visibility.Collapsed : Visibility.Visible;
+        ReviewDivider.Visibility = side ? Visibility.Visible : Visibility.Collapsed;
+        Prompt.MaxHeight = Math.Clamp(ActualHeight * 0.27, 110, 250);
+        double available = width - minimumChat - 16 - (side ? 16 : 8);
+        double history = IsCompact ? 0 : Math.Clamp(historyWidth, minimumHistory,
+            Math.Max(minimumHistory, available - (side ? minimumReview : 0)));
+        double review = side ? Math.Clamp(reviewWidth, minimumReview, Math.Max(minimumReview, available - history)) : 0;
+        ChatColumn.MinWidth = IsCompact ? 0 : minimumChat;
+        HistoryColumn.MinWidth = IsCompact ? 0 : minimumHistory;
+        HistoryColumn.MaxWidth = IsCompact ? 0 : Math.Max(minimumHistory, available - review);
+        HistoryColumn.Width = new GridLength(history);
+        ReviewColumn.MinWidth = side ? minimumReview : 0;
+        ReviewColumn.MaxWidth = side ? Math.Max(minimumReview, available - history) : 0;
+        ReviewColumn.Width = new GridLength(review);
         var target = side ? SideReview : InlineReview;
         var other = side ? InlineReview : SideReview;
         if (!ReferenceEquals(target.Content, ReviewPane))
@@ -791,5 +848,38 @@ public partial class AssistantWindow : Window
         }
         ReviewPane.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         ReviewScroll.MaxHeight = side ? double.PositiveInfinity : 360;
+    }
+
+    private double ReadPanelWidth(string setting, double fallback)
+    {
+        double width = store.ReadSetting(setting, fallback);
+        return double.IsFinite(width) && width > 0 ? width : fallback;
+    }
+
+    private void SavePanelSize(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
+    {
+        if (!e.Canceled)
+            SavePanelSize(sender);
+    }
+
+    private void SavePanelSizeKey(object sender, KeyEventArgs e)
+    {
+        if (e.Key is Key.Left or Key.Right)
+            SavePanelSize(sender);
+    }
+
+    private void SavePanelSize(object divider)
+    {
+        if (divider == HistoryDivider)
+        {
+            historyWidth = HistoryColumn.Width.Value;
+            store.WriteSetting("historyWidth", historyWidth);
+        }
+        else
+        {
+            reviewWidth = ReviewColumn.Width.Value;
+            store.WriteSetting("reviewWidth", reviewWidth);
+        }
+        PlaceReview();
     }
 }

@@ -46,7 +46,7 @@ public partial class AssistantWindow
         void AddDetails()
         {
             if (details.TryGetValue(request, out var steps))
-                lines.Add(new("", L("Детали поручения", "Task details"), false, Details: steps.ToArray()));
+                lines.Add(new("", L("Журнал поручения", "Task log"), false, Details: steps.ToArray()));
         }
         for (int i = 0; i < job.Turns.Count; i++)
         {
@@ -114,6 +114,16 @@ public partial class AssistantWindow
                 ? legacyRequest : -1;
             if (job.StepRequests.TryGetValue(i, out int savedRequest))
                 anchor = savedRequest;
+            if (step.StartsWith("Exit code: ", StringComparison.Ordinal))
+            {
+                string[] parts = step.Split('\n', 2);
+                string? output = parts.Length == 2 ? AssistantProjectCommand.CleanPowerShellOutput(parts[1]).Trim() : null;
+                string code = parts[0]["Exit code: ".Length..].Trim();
+                step = code == "0" ? L("Команда выполнена", "Command completed")
+                    : L($"Ошибка команды · код {code}", $"Command failed · exit code {code}");
+                if (!string.IsNullOrEmpty(output))
+                    step += "\n" + output;
+            }
             if (anchor < 0 || anchor >= job.Turns.Count || job.Turns[anchor].Role != "user")
             {
                 unassigned.Add(step);

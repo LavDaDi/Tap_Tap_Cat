@@ -169,6 +169,7 @@ internal static class UiSmoke
                         throw new InvalidOperationException("Reopening must apply both saved clarifications without rerunning the command.");
                     Console.WriteLine("PASS WPF pause at a command boundary and reopen without rerunning the command");
                     CheckMarkdown();
+                    await CheckChatLayoutAsync(window, store);
 
                     window.UpdateLayout();
                     SaveImage(window, (int)window.ActualWidth, (int)window.ActualHeight, "assistant-smoke-window.png");
@@ -190,6 +191,69 @@ internal static class UiSmoke
         thread.Join();
         if (failure is not null)
             throw new InvalidOperationException("WPF integration test failed.", failure);
+    }
+
+    private static async Task CheckChatLayoutAsync(AssistantWindow window, AssistantStore store)
+    {
+        var jobs = (ListBox)window.FindName("Jobs");
+        var job = (AssistantJob)jobs.SelectedItem;
+        var history = (ColumnDefinition)window.FindName("HistoryColumn");
+        var review = (ColumnDefinition)window.FindName("ReviewColumn");
+        var transcript = (ScrollViewer)window.FindName("TranscriptScroll");
+        var prompt = (TextBox)window.FindName("Prompt");
+        window.Width = 1260;
+        window.UpdateLayout();
+        void NudgeSplitter(string name, Key direction)
+        {
+            var splitter = (GridSplitter)window.FindName(name);
+            splitter.Focus();
+            foreach (var routedEvent in new[] { Keyboard.KeyDownEvent, Keyboard.KeyUpEvent })
+                splitter.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(splitter), 0, direction)
+                {
+                    RoutedEvent = routedEvent
+                });
+            window.UpdateLayout();
+        }
+
+        double initialHistory = history.ActualWidth, initialReview = review.ActualWidth;
+        NudgeSplitter("HistoryDivider", Key.Right);
+        NudgeSplitter("ReviewDivider", Key.Left);
+        double widerHistory = history.ActualWidth, widerReview = review.ActualWidth;
+        if (widerHistory <= initialHistory || widerReview <= initialReview ||
+            store.ReadSetting("historyWidth", 0.0) != widerHistory ||
+            store.ReadSetting("reviewWidth", 0.0) != widerReview)
+            throw new InvalidOperationException("Both dividers must resize their panel and save the selected width.");
+        window.Width = 860;
+        window.UpdateLayout();
+        if (((GridSplitter)window.FindName("ReviewDivider")).IsVisible)
+            throw new InvalidOperationException("Narrow chat must move the review inline and hide its divider.");
+        window.Width = 1260;
+        window.UpdateLayout();
+        if (history.ActualWidth != widerHistory || review.ActualWidth != widerReview)
+            throw new InvalidOperationException("The preferred widths must return when the window is widened.");
+
+        double initialPrompt = prompt.ActualHeight;
+        prompt.Text = string.Join("\n", Enumerable.Repeat("Draft line", 9));
+        window.UpdateLayout();
+        if (prompt.VerticalScrollBarVisibility != ScrollBarVisibility.Hidden || prompt.ActualHeight <= initialPrompt)
+            throw new InvalidOperationException("The composer must grow without displaying a scrollbar.");
+        prompt.Clear();
+        int originalTurns = job.Turns.Count;
+        for (int index = 0; index < 24; index++)
+            job.Turns.Add(new("assistant", $"History line {index}"));
+        window.SetPetName("Снежок");
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        transcript.ScrollToVerticalOffset(48);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        double offset = transcript.VerticalOffset;
+        job.Turns.Add(new("assistant", "Another response while reading history."));
+        window.SetPetName("Снежок");
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        if (offset <= 0 || Math.Abs(transcript.VerticalOffset - offset) > 1)
+            throw new InvalidOperationException("A new reply must keep the reading position above the bottom.");
+        job.Turns.RemoveRange(originalTurns, job.Turns.Count - originalTurns);
+        window.SetPetName("Снежок");
+        Console.WriteLine("PASS WPF remembered panel widths, growing composer and stable transcript scroll");
     }
 
     private static void CheckCompletionNotifications(AssistantWindow window, AssistantStore store, PetSettings pet)
@@ -338,13 +402,15 @@ internal static class UiSmoke
         legacy.Turns.Add(new("user", "Другое поручение"));
         int nextRequest = legacy.Turns.Count - 1;
         legacy.AddStep("Новая деталь");
+        legacy.AddStep("Exit code: 0\n\n#< CLIXML\n<Objs xmlns=\"http://schemas.microsoft.com/powershell/2004/04\"><Obj S=\"progress\" /></Objs>");
         legacy.Turns.Add(new("assistant", "Новый ответ"));
         legacy.Turns.Add(new("user", "Просто вопрос"));
         legacy.Turns.Add(new("assistant", "Последний ответ"));
         window.SetEditableFile(path);
         lines = ((ItemsControl)window.FindName("Transcript")).Items.OfType<AssistantWindow.ChatLine>().ToArray();
         int timer = Array.FindIndex(lines, line => line.Details?.SequenceEqual(["Таймер"]) == true);
-        int newer = Array.FindIndex(lines, line => line.Details?.SequenceEqual(["Новая деталь"]) == true);
+        int newer = Array.FindIndex(lines, line => line.Details?.SequenceEqual(
+            ["Новая деталь", AssistantWindow.L("Команда выполнена", "Command completed")]) == true);
         var stored = store.LoadJobs().Single(job => job.Id == legacy.Id);
         if (timer < 1 || newer < 1 || lines[timer - 1].Text != "Готово" || lines[timer + 1].Text != "Другое поручение" ||
             lines[newer - 1].Text != "Новый ответ" || lines[newer + 1].Text != "Просто вопрос" || lines[^1].HasDetails ||

@@ -7,6 +7,8 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Xml;
+using System.Xml.Linq;
 using static TapTapCat.AssistantWindow;
 
 namespace TapTapCat;
@@ -108,6 +110,7 @@ internal sealed record AssistantProjectCommand(string Root, string Text, string?
             foreach (string flag in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand" })
                 startInfo.ArgumentList.Add(flag);
             string script = "[Console]::OutputEncoding = [Text.Encoding]::UTF8\n" +
+                "$ProgressPreference = 'SilentlyContinue'\n" +
                 "$ErrorActionPreference = 'Stop'\n" + Text + "\nif (-not $?) { exit 1 }";
             startInfo.ArgumentList.Add(Convert.ToBase64String(Encoding.Unicode.GetBytes(script)));
         }
@@ -121,7 +124,8 @@ internal sealed record AssistantProjectCommand(string Root, string Text, string?
         try
         {
             await Task.WhenAll(process.WaitForExitAsync(deadline.Token), output, errors);
-            return $"Exit code: {process.ExitCode}\n{await output}\n{await errors}".TrimEnd();
+            return string.Join("\n", new[] { $"Exit code: {process.ExitCode}", await output, CleanPowerShellOutput(await errors) }
+                .Where(part => !string.IsNullOrWhiteSpace(part))).TrimEnd();
         }
         catch (OperationCanceledException)
         {
@@ -129,6 +133,45 @@ internal sealed record AssistantProjectCommand(string Root, string Text, string?
             catch (Exception error) when (error is InvalidOperationException or Win32Exception) { }
             cancellation.ThrowIfCancellationRequested();
             return "The command timed out after five minutes. Check the actual outcome before retrying.";
+        }
+    }
+
+    internal static string CleanPowerShellOutput(string output)
+    {
+        var marker = Regex.Match(output, @"(?m)^#< CLIXML\r?$");
+        if (!marker.Success)
+            return output;
+
+        XNamespace ns = "http://schemas.microsoft.com/powershell/2004/04";
+        try
+        {
+            using var input = new StringReader(output[(marker.Index + marker.Length)..].Trim());
+            using var reader = XmlReader.Create(input, new XmlReaderSettings
+            {
+                DtdProcessing = DtdProcessing.Prohibit,
+                MaxCharactersInDocument = OutputLimit + 256
+            });
+            var root = XDocument.Load(reader).Root;
+            if (root?.Name != ns + "Objs")
+                return output;
+
+            var cleaned = new StringBuilder(output[..marker.Index]);
+            foreach (var item in root.Elements())
+            {
+                if (string.Equals((string?)item.Attribute("S"), "progress", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                string? value = item.Name == ns + "S" ? item.Value : item.Element(ns + "ToString")?.Value;
+                // Preserve unfamiliar records until there is a readable representation for them.
+                value ??= item.ToString(SaveOptions.DisableFormatting);
+                string decoded = Regex.Replace(value, "_x([0-9a-fA-F]{4})_", match =>
+                    ((char)Convert.ToInt32(match.Groups[1].Value, 16)).ToString());
+                cleaned.AppendLine(decoded.TrimEnd('\r', '\n'));
+            }
+            return cleaned.ToString().TrimEnd();
+        }
+        catch (XmlException)
+        {
+            return output;
         }
     }
 
