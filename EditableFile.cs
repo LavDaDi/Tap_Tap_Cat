@@ -50,7 +50,9 @@ internal sealed class EditableFile
         return new(path, bytes, encoding, normalized, lineEnding);
     }
 
-    internal string Prepare(string proposed)
+    internal string Prepare(string proposed) => PrepareText(proposed);
+
+    internal static string PrepareText(string proposed)
     {
         ValidateText(proposed);
         return NormalizeLineEndings(proposed);

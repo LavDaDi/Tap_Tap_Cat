@@ -582,6 +582,15 @@ sealed class FakeApi(ModelKind provider) : HttpMessageHandler
             var history = root.GetProperty("contents");
             using var input = JsonDocument.Parse(history[0].GetProperty("parts")[0].GetProperty("text").GetString()!);
             string task = input.RootElement.GetProperty("request").GetString()!;
+            if (task == "Create the setup guide and an empty folder.")
+                return GeminiReply(GeminiCall("propose_project_edits", "create", new
+                {
+                    changes = new[]
+                    {
+                        new { kind = "create_file", path = "docs/setup/README.md", content = "# Setup\n" },
+                        new { kind = "create_directory", path = "examples", content = "" }
+                    }
+                }));
             if (task.Contains("command-marker", StringComparison.Ordinal))
             {
                 if (history.GetArrayLength() > 1)
@@ -605,8 +614,8 @@ sealed class FakeApi(ModelKind provider) : HttpMessageHandler
             {
                 changes = new[]
                 {
-                    new { path = "first.cs", content = "// project-marker-1 updated\n" },
-                    new { path = "src/second.cs", content = "// project-marker-2 updated\n" }
+                    new { kind = "edit", path = "first.cs", content = "// project-marker-1 updated\n" },
+                    new { kind = "edit", path = "src/second.cs", content = "// project-marker-2 updated\n" }
                 }
             }));
         }

@@ -2,12 +2,83 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
+using static TapTapCat.AssistantWindow;
 
 namespace TapTapCat;
 
-internal sealed record ProjectChange(string RelativePath, EditableFile Original, string Content, string Diff);
+internal enum ProjectChangeKind { Edit, File, Directory }
+
+internal sealed record ProjectChange(string RelativePath, string Path, ProjectChangeKind Kind, EditableFile? Original,
+    string Content, string Diff)
+{
+    private static readonly UTF8Encoding NewFileEncoding = new(false, true);
+
+    public string PreviewTitle => Kind switch
+    {
+        ProjectChangeKind.File => L($"Новый файл · {RelativePath}", $"New file · {RelativePath}"),
+        ProjectChangeKind.Directory => L($"Новая папка · {RelativePath}/", $"New folder · {RelativePath}/"),
+        _ => RelativePath
+    };
+
+    internal void VerifyUnchanged()
+    {
+        if (Original is not null)
+            Original.VerifyUnchanged();
+        else if (AssistantProject.ExistingAttributes(Path) is not null)
+            throw new StaleFileEditException();
+    }
+
+    internal string? Apply(bool backup, string root)
+    {
+        if (Original is not null)
+            return Original.Apply(Content, backup, root);
+
+        string parent = System.IO.Path.GetDirectoryName(Path)!;
+        EditableFile.RejectReparsePoints(parent);
+        string temporary = System.IO.Path.Combine(parent, $".taptapcat-{Guid.NewGuid():N}.tmp");
+        if (Kind == ProjectChangeKind.Directory)
+        {
+            Directory.CreateDirectory(temporary);
+            try { Directory.Move(temporary, Path); }
+            finally
+            {
+                if (Directory.Exists(temporary))
+                    Directory.Delete(temporary);
+            }
+        }
+        else
+        {
+            using (new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
+            try
+            {
+                File.WriteAllText(temporary, Content, NewFileEncoding);
+                File.Move(temporary, Path);
+            }
+            finally { File.Delete(temporary); }
+        }
+        return null;
+    }
+
+    internal void Revert()
+    {
+        if (Original is not null)
+        {
+            Original.Revert(Content);
+            return;
+        }
+        EditableFile.RejectReparsePoints(Path);
+        if (Kind == ProjectChangeKind.Directory)
+            Directory.Delete(Path);
+        else if (File.ReadAllBytes(Path).AsSpan().SequenceEqual(NewFileEncoding.GetBytes(Content)))
+            File.Delete(Path);
+        else
+            throw new StaleFileEditException();
+    }
+}
 
 internal sealed class AssistantProject
 {
@@ -123,19 +194,92 @@ internal sealed class AssistantProject
     {
         if (!arguments.TryGetProperty("changes", out var changes) || changes.ValueKind != JsonValueKind.Array ||
             changes.GetArrayLength() is < 1 or > 12)
-            throw new ArgumentException("Propose between 1 and 12 files.");
+            throw new ArgumentException("Propose between 1 and 12 changes.");
         var result = new List<ProjectChange>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var proposedPaths = new Dictionary<string, ProjectChangeKind>(StringComparer.OrdinalIgnoreCase);
         foreach (var change in changes.EnumerateArray())
         {
             string relative = change.GetProperty("path").GetString()?.Replace('\\', '/') ?? "";
-            if (!snapshots.TryGetValue(relative, out var original) || !seen.Add(relative))
-                throw new ArgumentException("Read each project file before proposing an edit and list it only once.");
-            string proposed = original.Prepare(change.GetProperty("content").GetString() ??
-                throw new ArgumentException("Provide complete replacement text."));
-            if (proposed != original.Text)
-                result.Add(new(relative, original, proposed, FileEditDiff.Compare(original.Text, proposed)));
+            var kind = (change.TryGetProperty("kind", out var value) ? value.GetString() : "edit") switch
+            {
+                "edit" => ProjectChangeKind.Edit,
+                "create_file" => ProjectChangeKind.File,
+                "create_directory" => ProjectChangeKind.Directory,
+                _ => throw new ArgumentException("Choose edit, create_file, or create_directory.")
+            };
+            if (!proposedPaths.TryAdd(relative, kind))
+                throw new ArgumentException("List each project path only once.");
+            string content = change.GetProperty("content").GetString() ??
+                throw new ArgumentException("Provide text content, or an empty string for a folder.");
+            if (kind == ProjectChangeKind.Edit)
+            {
+                if (!snapshots.TryGetValue(relative, out var original))
+                    throw new ArgumentException("Read each project file before proposing an edit.");
+                string updated = original.Prepare(content);
+                if (updated != original.Text)
+                    result.Add(new(relative, original.Path, kind, original, updated, FileEditDiff.Compare(original.Text, updated)));
+                continue;
+            }
+
+            ValidateNewPath(relative, kind);
+            string path = Path.Combine(Root, relative.Replace('/', Path.DirectorySeparatorChar));
+            if (ExistingAttributes(path) is not null)
+                throw new IOException(L($"Путь уже существует: {relative}", $"Path already exists: {relative}"));
+            if (kind == ProjectChangeKind.Directory && content.Length != 0)
+                throw new ArgumentException("A folder must have empty content.");
+            string text = EditableFile.PrepareText(content);
+            string diff = kind == ProjectChangeKind.Directory ? L("Создать папку", "Create folder")
+                : text.Length == 0 ? L("Создать пустой файл", "Create empty file")
+                : string.Join(Environment.NewLine, (text.EndsWith('\n') ? text[..^1] : text)
+                    .Split('\n').Select(line => "+ " + line));
+            result.Add(new(relative, path, kind, null, text, diff));
         }
-        return result.ToArray();
+
+        var parents = new Dictionary<string, ProjectChange>(StringComparer.OrdinalIgnoreCase);
+        foreach (var change in result.Where(change => change.Kind != ProjectChangeKind.Edit))
+        {
+            for (int end = change.RelativePath.IndexOf('/'); end >= 0; end = change.RelativePath.IndexOf('/', end + 1))
+            {
+                string relative = change.RelativePath[..end];
+                string path = Path.Combine(Root, relative.Replace('/', Path.DirectorySeparatorChar));
+                if (proposedPaths.TryGetValue(relative, out var kind) && kind != ProjectChangeKind.Directory)
+                    throw new IOException(L($"Файл не может быть родительской папкой: {relative}",
+                        $"A file cannot be a parent folder: {relative}"));
+                if (ExistingAttributes(path) is { } attributes)
+                {
+                    if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Hidden | FileAttributes.System))
+                        != FileAttributes.Directory)
+                        throw new IOException(L($"Папка недоступна: {relative}", $"Folder is unavailable: {relative}"));
+                }
+                else if (!proposedPaths.ContainsKey(relative))
+                    parents.TryAdd(relative, new(relative, path, ProjectChangeKind.Directory, null, "", L("Создать папку", "Create folder")));
+            }
+        }
+        return parents.Values.Concat(result).OrderBy(change => change.Kind != ProjectChangeKind.Directory)
+            .ThenBy(change => change.Kind == ProjectChangeKind.Directory ? change.RelativePath.Count(character => character == '/') : 0)
+            .ToArray();
+    }
+
+    private static void ValidateNewPath(string relative, ProjectChangeKind kind)
+    {
+        string[] segments = relative.Split('/');
+        for (int index = 0; index < segments.Length; index++)
+        {
+            string segment = segments[index];
+            bool directory = index < segments.Length - 1 || kind == ProjectChangeKind.Directory;
+            if (segment.Length == 0 || segment.StartsWith('.') || segment.EndsWith('.') || segment.Trim() != segment ||
+                segment.Contains('~') || segment.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || IsSensitive(segment) ||
+                (directory && ExcludedFolders.Contains(segment)) ||
+                Regex.IsMatch(segment.Split('.')[0].TrimEnd(), @"^(CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³])$",
+                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+                throw new ArgumentException(L($"Недопустимый путь проекта: {relative}", $"Invalid project path: {relative}"));
+        }
+    }
+
+    internal static FileAttributes? ExistingAttributes(string path)
+    {
+        try { return File.GetAttributes(path); }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
     }
 }

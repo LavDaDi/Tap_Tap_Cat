@@ -311,9 +311,9 @@ internal static class UiSmoke
         var autoApply = (CheckBox)window.FindName("AutoApplyFileEdits");
         autoApply.IsChecked = false;
         autoApply.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
-        async Task Request()
+        async Task Request(string request = "Update both project markers.")
         {
-            ((TextBox)window.FindName("Prompt")).Text = "Update both project markers.";
+            ((TextBox)window.FindName("Prompt")).Text = request;
             Click(window, "SendButton");
             var send = (Button)window.FindName("SendButton");
             for (int attempt = 0; !send.IsEnabled && attempt < 150; attempt++)
@@ -370,6 +370,31 @@ internal static class UiSmoke
             Directory.GetFiles(Path.Combine(project, "temp"), "*.bak").Length != 2)
             throw new InvalidOperationException("Auto-apply must save both files and keep review cards and project backups.");
         Console.WriteLine("PASS WPF project search, multiple diffs, stale-set protection and auto-apply");
+
+        const string creation = "Create the setup guide and an empty folder.";
+        string examples = Path.Combine(project, "examples");
+        string docs = Path.Combine(project, "docs");
+        await Request(creation);
+        if (changes.Items.Count != 4 || Directory.Exists(examples) || Directory.Exists(docs) ||
+            !changes.Items.OfType<ProjectChange>().Any(change => change.Kind == ProjectChangeKind.File && change.Diff == "+ # Setup"))
+            throw new InvalidOperationException("Creation must preview the file and all folders before any write, even with auto-apply.");
+        Click(window, "DeclineProjectButton");
+        if (Directory.Exists(docs) || Directory.Exists(examples))
+            throw new InvalidOperationException("Discard must leave the project untouched.");
+
+        await Request(creation);
+        File.WriteAllText(examples, "external");
+        Click(window, "ApplyProjectButton");
+        if (Directory.Exists(docs) || File.ReadAllText(examples) != "external")
+            throw new InvalidOperationException("An occupied destination must block the whole creation set.");
+        File.Delete(examples);
+
+        await Request(creation);
+        Click(window, "ApplyProjectButton");
+        if (!Directory.Exists(examples) || Directory.EnumerateFileSystemEntries(examples).Any() ||
+            File.ReadAllText(Path.Combine(docs, "setup", "README.md")) != "# Setup\n")
+            throw new InvalidOperationException("Apply must create nested content and the empty folder.");
+        Console.WriteLine("PASS WPF file and folder creation preview, discard, collision protection and apply");
     }
 
     private static async Task CheckCommandReviewAsync(AssistantWindow window, string root, AssistantStore store)

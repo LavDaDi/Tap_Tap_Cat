@@ -250,7 +250,7 @@
                                 <DataTemplate>
                                     <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}"
                                             BorderThickness="1" CornerRadius="8" Padding="8" Margin="0,0,0,8">
-                                        <Expander Header="{Binding RelativePath}" IsExpanded="True" FontFamily="Consolas">
+                                        <Expander Header="{Binding PreviewTitle}" IsExpanded="True" FontFamily="Consolas">
                                             <local:DiffPreview Text="{Binding Diff, Mode=OneWay}" MaxHeight="220" Margin="0,5,0,0" />
                                         </Expander>
                                     </Border>

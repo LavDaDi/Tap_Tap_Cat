@@ -207,7 +207,7 @@ public partial class AssistantWindow
         ReviewHeading.Text = L("Правки", "Changes");
         int count = EditProject ? ProjectChanges.Items.Count : preview is null ? 0 : 1;
         ReviewSummary.Text = count == 0 ? L("Предложенные правки появятся здесь.", "Proposed changes will appear here.")
-            : L($"Файлов с правками: {count}", $"Files changed: {count}");
+            : L($"Изменений в предпросмотре: {count}", $"Changes in preview: {count}");
         if (count > 0 && !busy)
             State.Text = L("Ждёт проверки правок", "Awaiting review");
         PlaceReview();
