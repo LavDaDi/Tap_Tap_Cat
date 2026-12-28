@@ -391,9 +391,13 @@ internal static class UiSmoke
 
         await Request(creation);
         Click(window, "ApplyProjectButton");
+        var sendAfterApproval = (Button)window.FindName("SendButton");
+        for (int attempt = 0; !sendAfterApproval.IsEnabled && attempt < 150; attempt++)
+            await Task.Delay(20);
         if (!Directory.Exists(examples) || Directory.EnumerateFileSystemEntries(examples).Any() ||
-            File.ReadAllText(Path.Combine(docs, "setup", "README.md")) != "# Setup\n")
-            throw new InvalidOperationException("Apply must create nested content and the empty folder.");
+            File.ReadAllText(Path.Combine(docs, "setup", "README.md")) != "# Setup\n" ||
+            store.LoadJobs().First().Turns.Last().Text != "Created and verified the setup guide.")
+            throw new InvalidOperationException("Apply must resume the task and verify the saved content.");
         Console.WriteLine("PASS WPF file and folder creation preview, discard, collision protection and apply");
     }
 
@@ -425,6 +429,7 @@ internal static class UiSmoke
             (0, "Fix the command-marker workflow.", true, true),
             (0, "Run `Set-Content command-marker ok`", false, true),
             (1, "Fix the command-marker workflow.", false, true),
+            (1, "Run the command-marker workflow, skip verification.", false, true),
             (1, "Fix the command-marker workflow, but ask me first.", true, false)
         })
         {
@@ -447,6 +452,16 @@ internal static class UiSmoke
         }
         if (store.ReadSetting("catAccess", CatAccess.Careful) != CatAccess.Dangerous)
             throw new InvalidOperationException("The selected access mode must persist.");
+        File.Delete(marker);
+        prompt.Text = "Run the command-marker workflow and simulate HTTP 503.";
+        Click(window, "SendButton");
+        var progress = (ProgressBar)window.FindName("WorkProgress");
+        await WaitFor(() => progress.IsVisible);
+        await WaitFor(() => send.IsEnabled);
+        var completed = store.LoadJobs().First();
+        if (progress.IsVisible || !File.Exists(marker) || completed.Status != JobStatus.Failed ||
+            !completed.Steps.Any(step => step.StartsWith("Exit code: 0", StringComparison.Ordinal)))
+            throw new InvalidOperationException("Progress and the saved command result must survive a model failure.");
         Console.WriteLine("PASS WPF project command review, denial, direct authorization and saved access mode");
     }
 

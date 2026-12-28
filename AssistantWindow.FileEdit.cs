@@ -222,7 +222,8 @@ public partial class AssistantWindow
 
     private async Task SubmitFileRequestAsync(AssistantJob job, ModelOptions options, string path, string request)
     {
-        if (options.Kind == ModelKind.None)
+        bool moveToDesktop = EditProject && IsDesktopMoveRequest(request);
+        if (options.Kind == ModelKind.None && !moveToDesktop)
         {
             VoiceState.Text = L("Подключи или возобнови модель для работы с файлом.", "Connect or resume a model to work with the file.");
             return;
@@ -250,6 +251,11 @@ public partial class AssistantWindow
             runner.Record(job);
             try
             {
+                if (moveToDesktop)
+                {
+                    await MoveSelectedProjectToDesktopAsync(job, path, request, cancellation);
+                    return;
+                }
                 if (job.EditProject)
                 {
                     await ProcessProjectRequestAsync(job, options, path, request, context, cancellation);

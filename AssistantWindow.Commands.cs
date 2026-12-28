@@ -20,7 +20,8 @@ public partial class AssistantWindow
         "Create a Git commit of staged changes in the selected project, with the given commit message. Does not stage or push changes.",
         ("message", "string"));
 
-    private sealed record ProjectCommandReview(AssistantJob Job, ToolCall Call, AssistantProjectCommand Command,
+    private const string MoveProjectToDesktopTool = "move_project_to_desktop";
+    private sealed record ProjectCommandReview(AssistantJob Job, ToolCall Call, string Description,
         TaskCompletionSource<bool> Decision);
 
     private ProjectCommandReview? projectCommandReview;
@@ -48,7 +49,7 @@ public partial class AssistantWindow
     }
 
     private static bool IsProjectCommand(ToolCall? call) =>
-        call?.Name == RunProjectCommand.Name || call?.Name == CommitProject.Name;
+        call?.Name == RunProjectCommand.Name || call?.Name == CommitProject.Name || call?.Name == MoveProjectToDesktopTool;
 
     private bool ResolveProjectCommand(bool approved)
     {
@@ -79,45 +80,60 @@ public partial class AssistantWindow
             return "Invalid command arguments.";
         }
 
-        if (command.RequiresConfirmation(catAccess, request))
-        {
-            var decision = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            projectCommandReview = new(job, call, command, decision);
-            job.Pending = call;
-            job.Status = JobStatus.Approval;
-            runner.Record(job);
-            try
-            {
-                if (!await decision.Task.WaitAsync(cancellation))
-                {
-                    job.Status = JobStatus.Waiting;
-                    job.Turns.Add(new("assistant", L("Команда отклонена.", "Command declined.")));
-                    return null;
-                }
-            }
-            finally
-            {
-                job.Pending = null;
-                projectCommandReview = null;
-            }
-        }
+        if (command.RequiresConfirmation(catAccess, request) &&
+            !await ReviewProjectActionAsync(job, call, command.Review, cancellation))
+            return null;
+
         cancellation.ThrowIfCancellationRequested();
         job.Status = JobStatus.Working;
+        workStage = L("Выполняю команду…", "Running command…");
         job.AddStep(command.Review);
         job.ExternalInProgress = true;
         runner.Record(job);
+        string result;
         try
         {
-            return await command.RunAsync(cancellation);
+            result = await command.RunAsync(cancellation);
         }
         catch (Exception error) when (error is IOException or Win32Exception or InvalidOperationException or UnauthorizedAccessException)
         {
-            return $"Command error: {error.Message}";
+            result = $"Command error: {error.Message}";
         }
         finally
         {
             job.ExternalInProgress = false;
+            workStage = null;
             runner.Record(job);
+        }
+        string outcome = result.StartsWith("Exit code: 0", StringComparison.Ordinal)
+            ? L("Команда завершилась с кодом 0. Вывод — в деталях поручения.", "Command exited with code 0. See task details for output.")
+            : L("Команда завершилась с ошибкой. Вывод — в деталях поручения.", "Command failed. See task details for output.");
+        job.AddStep(result);
+        job.Turns.Add(new("assistant", outcome));
+        runner.Record(job);
+        return result;
+    }
+
+    private async Task<bool> ReviewProjectActionAsync(AssistantJob job, ToolCall call, string description,
+        CancellationToken cancellation)
+    {
+        var decision = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        projectCommandReview = new(job, call, description, decision);
+        job.Pending = call;
+        job.Status = JobStatus.Approval;
+        runner.Record(job);
+        try
+        {
+            if (await decision.Task.WaitAsync(cancellation))
+                return true;
+            job.Status = JobStatus.Waiting;
+            job.Turns.Add(new("assistant", L("Действие отклонено.", "Action declined.")));
+            return false;
+        }
+        finally
+        {
+            job.Pending = null;
+            projectCommandReview = null;
         }
     }
 }

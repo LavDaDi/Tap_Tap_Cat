@@ -73,6 +73,8 @@
                     <TextBlock x:Name="State" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="{DynamicResource Plum}"
                                TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
                 </DockPanel>
+                <ProgressBar x:Name="WorkProgress" Height="4" IsIndeterminate="True" Visibility="Collapsed"
+                             Foreground="{DynamicResource Plum}" Margin="0,1,0,5" AutomationProperties.Name="{Binding Text, ElementName=State}" />
                 <TextBlock x:Name="VoiceState" Foreground="{DynamicResource Plum}" Margin="0,0,0,8"
                            TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
                 <Button x:Name="ConnectModelButton" Click="OpenSetup" HorizontalAlignment="Left" Margin="0,0,0,6" />

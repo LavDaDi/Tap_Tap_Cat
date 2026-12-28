@@ -37,6 +37,7 @@ public partial class AssistantWindow : Window
     private AssistantJob? deletionTarget;
     private ToolCall? shownApproval;
     private CancellationTokenSource? active;
+    private string? workStage;
     private AssistantSetup? setup;
     private bool exiting;
     private bool changingSelection;
@@ -303,7 +304,7 @@ public partial class AssistantWindow : Window
         EmptyChat.Visibility = selected is null ? Visibility.Visible : Visibility.Collapsed;
         State.Text = selected is null ? L("Что поручить питомцу?", "What would you like to delegate?") : selected.Status switch
         {
-            JobStatus.Working => L("В работе", "Working"),
+            JobStatus.Working => workStage ?? L("В работе…", "Working…"),
             JobStatus.Waiting => L("Ждёт ответа", "Waiting for input"),
             JobStatus.Approval => L("Ждёт подтверждения", "Awaiting confirmation"),
             JobStatus.Done => L("Готово", "Done"),
@@ -327,8 +328,9 @@ public partial class AssistantWindow : Window
         ApprovalPanel.Visibility = shownApproval is null ? Visibility.Collapsed : Visibility.Visible;
         if (shownApproval is not null)
             ApprovalText.Text = IsProjectCommand(shownApproval)
-                ? projectCommandReview?.Command.Review ?? "" : AssistantRunner.Review(shownApproval);
+                ? projectCommandReview?.Description ?? "" : AssistantRunner.Review(shownApproval);
         bool busy = active is not null;
+        WorkProgress.Visibility = busy && selected?.Status == JobStatus.Working ? Visibility.Visible : Visibility.Collapsed;
         var options = Options;
         ChatTitle.Text = selected?.Title ?? "";
         ChatTitle.Visibility = selected is null || IsCompact ? Visibility.Collapsed : Visibility.Visible;
@@ -354,7 +356,8 @@ public partial class AssistantWindow : Window
         RefreshEditableFile(busy, options);
         CatAccessPicker.IsEnabled = !busy;
         bool reviewingProjectCommand = projectCommandReview is { } review && review.Job == selected && shownApproval == review.Call;
-        ApproveButton.IsEnabled = (!busy || reviewingProjectCommand) && !models.IsPaused;
+        ApproveButton.IsEnabled = (!busy || reviewingProjectCommand) &&
+            (!models.IsPaused || shownApproval?.Name == MoveProjectToDesktopTool);
         DeclineButton.IsEnabled = !busy || reviewingProjectCommand;
         ResumeButton.Visibility = !busy && !models.IsPaused &&
             (selected?.Status == JobStatus.Uncertain || EditablePath is null && (selected?.Status is JobStatus.Failed or JobStatus.Stopped))
@@ -626,7 +629,7 @@ public partial class AssistantWindow : Window
         Refresh();
         try { await work(cancellation.Token); }
         catch (Exception error) { VoiceState.Text = error.Message; }
-        finally { active = null; Refresh(); }
+        finally { active = null; workStage = null; Refresh(); }
     }
 
     private void OpenSetup(object sender, RoutedEventArgs e)

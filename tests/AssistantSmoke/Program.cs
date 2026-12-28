@@ -43,6 +43,13 @@ try
     CheckAttachments(root);
     CheckOriginalFileEditing(root);
     CheckProjectCommandAccess(root);
+    string moveSource = Path.Combine(root, "move-source");
+    string moveTarget = Path.Combine(root, "move-target");
+    Directory.CreateDirectory(moveSource);
+    File.WriteAllText(Path.Combine(moveSource, "example.txt"), "hello");
+    AssistantWindow.MoveProjectDirectory(moveSource, moveTarget);
+    Check(!Directory.Exists(moveSource) && File.ReadAllText(Path.Combine(moveTarget, "example.txt")) == "hello",
+        "project move transfers the original directory and preserves its content");
     await CheckReminderManagementAsync(root, clock);
     await CheckLocalSetupAsync();
 
@@ -583,6 +590,16 @@ sealed class FakeApi(ModelKind provider) : HttpMessageHandler
             using var input = JsonDocument.Parse(history[0].GetProperty("parts")[0].GetProperty("text").GetString()!);
             string task = input.RootElement.GetProperty("request").GetString()!;
             if (task == "Create the setup guide and an empty folder.")
+            {
+                if (body.Contains("The proposed changes were saved.", StringComparison.Ordinal))
+                {
+                    if (!body.Contains("# Setup", StringComparison.Ordinal))
+                        return GeminiReply(GeminiCall("read_project_file", "verify", new { path = "docs/setup/README.md" }));
+                    return GeminiReply(GeminiCall("finish_project_task", "complete", new
+                    {
+                        outcome = "completed", summary = "Created and verified the setup guide."
+                    }));
+                }
                 return GeminiReply(GeminiCall("propose_project_edits", "create", new
                 {
                     changes = new[]
@@ -591,10 +608,21 @@ sealed class FakeApi(ModelKind provider) : HttpMessageHandler
                         new { kind = "create_directory", path = "examples", content = "" }
                     }
                 }));
+            }
             if (task.Contains("command-marker", StringComparison.Ordinal))
             {
+                if (task.Contains("503", StringComparison.Ordinal))
+                    return history.GetArrayLength() > 1
+                        ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+                        : GeminiReply(GeminiCall("run_project_command", "shell", new
+                        {
+                            command = "Start-Sleep -Milliseconds 250; Set-Content command-marker ok"
+                        }));
+                if (task.Contains("skip verification", StringComparison.Ordinal) &&
+                    !body.Contains("explicitly opted out of verification", StringComparison.Ordinal))
+                    throw new InvalidOperationException("The model must receive the explicit verification opt-out.");
                 if (history.GetArrayLength() > 1)
-                    return GeminiReply(GeminiCall("answer_file_question", "answer", new { text = "Command finished." }));
+                    return GeminiReply(GeminiCall("finish_project_task", "answer", new { outcome = "completed", summary = "Command finished." }));
                 return GeminiReply(GeminiCall("run_project_command", "shell", new { command = "Set-Content command-marker ok" }));
             }
             if (body.Contains("The proposed changes were saved.", StringComparison.Ordinal))
