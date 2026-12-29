@@ -62,6 +62,7 @@ internal sealed class AssistantJob
     public bool EditProject { get; set; }
     public FileEditPreferences FilePreferences { get; set; } = new();
     public ProjectCheckpoint? ProjectCheckpoint { get; set; }
+    public int? FileTransferStart { get; set; }
 
     internal void AddStep(string text)
     {

@@ -609,6 +609,11 @@ public partial class AssistantWindow : Window
         var options = Options;
         var job = selected ?? new AssistantJob { Title = text[..Math.Min(text.Length, 90)] };
         bool cancelReminder = LocalRequests.IsReminderCancellation(text);
+        if (!cancelReminder && (IsFileTransferRequest(text) || job.FileTransferStart is not null))
+        {
+            await SubmitFileTransferAsync(job, options, text);
+            return;
+        }
         if (!cancelReminder && EditablePath is { } path)
         {
             await SubmitFileRequestAsync(job, options, path, text);
@@ -745,6 +750,7 @@ public partial class AssistantWindow : Window
     {
         AssistantRunner.SkipOutstanding(job);
         job.ProjectCheckpoint = null;
+        job.FileTransferStart = null;
         projectPreviews.Remove(job.Id);
         filePreviews.Remove(job.Id);
         job.Turns.Add(new("user", text));

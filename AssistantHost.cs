@@ -84,6 +84,15 @@ internal sealed class AssistantHost : IDisposable
 
     internal bool IsPaused => models.IsPaused;
 
+    internal bool TryHandleOpenAssistantNotice(string text, bool completion)
+    {
+        if (window is not { IsAssistantOpen: true } visible)
+            return false;
+        if (!completion)
+            visible.ShowDueReminders(text);
+        return true;
+    }
+
     internal void TogglePause()
     {
         bool paused = !models.IsPaused;
@@ -105,8 +114,12 @@ internal sealed class AssistantHost : IDisposable
         var due = store.TakeDue(DateTimeOffset.UtcNow);
         if (due.Count > 0)
         {
-            window?.RefreshPetReminder();
-            notify(string.Join("\n", due));
+            string text = string.Join("\n", due);
+            if (!TryHandleOpenAssistantNotice(text, completion: false))
+            {
+                window?.RefreshPetReminder();
+                notify(text);
+            }
         }
     }
 

@@ -50,16 +50,24 @@ public partial class AssistantWindow
         if (!completedJobs.Add(job.Id))
             return;
 
-        if (job != selected || !IsReadingChat)
-        {
-            job.UnreadCompletion = true;
-            store.Save(job);
-            UpdateCompletionBadge();
-        }
+        if (IsAssistantOpen)
+            return;
+
+        job.UnreadCompletion = true;
+        store.Save(job);
+        UpdateCompletionBadge();
         JobCompleted?.Invoke(job);
     }
 
-    private bool IsReadingChat => IsVisible && IsActive && WindowState != WindowState.Minimized;
+    internal bool IsAssistantOpen => IsVisible && WindowState != WindowState.Minimized;
+
+    private bool IsReadingChat => IsAssistantOpen && IsActive;
+
+    internal void ShowDueReminders(string text)
+    {
+        RefreshPetReminder();
+        SetVoiceState(text);
+    }
 
     private void MarkVisibleCompletionRead()
     {

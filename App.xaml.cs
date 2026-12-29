@@ -287,7 +287,9 @@ public partial class App : Application
 
     private void ShowNotice(string? message = null, Action? openChat = null)
     {
-        if ((message is null || openChat is not null) && !cat!.IsVisible)
+        if (message is null && !cat!.IsVisible)
+            return;
+        if (message is not null && assistant?.TryHandleOpenAssistantNotice(message, completion: openChat is not null) == true)
             return;
 
         if (notice is not null)

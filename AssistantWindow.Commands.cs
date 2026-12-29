@@ -49,7 +49,8 @@ public partial class AssistantWindow
     }
 
     private static bool IsProjectCommand(ToolCall? call) =>
-        call?.Name == RunProjectCommand.Name || call?.Name == CommitProject.Name || call?.Name == MoveProjectToDesktopTool;
+        call?.Name == RunProjectCommand.Name || call?.Name == CommitProject.Name || call?.Name == MoveProjectToDesktopTool ||
+        call?.Name == TransferToolName;
 
     private bool ResolveProjectCommand(bool approved)
     {

@@ -170,6 +170,7 @@ internal static class UiSmoke
                     Console.WriteLine("PASS WPF pause at a command boundary and reopen without rerunning the command");
                     CheckMarkdown();
                     await CheckChatLayoutAsync(window, store);
+                    await CheckFileTransfersAsync(window, root, store);
 
                     window.UpdateLayout();
                     SaveImage(window, (int)window.ActualWidth, (int)window.ActualHeight, "assistant-smoke-window.png");
@@ -266,6 +267,14 @@ internal static class UiSmoke
         };
         var prompt = (TextBox)window.FindName("Prompt");
         Click(window, "NewButton");
+        prompt.Text = "напомни через 20 минут проверить открытый чат";
+        Click(window, "SendButton");
+        if (completions.Count != 0 || store.LoadJobs().First().UnreadCompletion)
+            throw new InvalidOperationException("An open assistant must not emit a completion notification.");
+        window.ShowDueReminders("Напоминание в открытом чате");
+        if (((TextBlock)window.FindName("VoiceState")).Text != "Напоминание в открытом чате")
+            throw new InvalidOperationException("Reminders due in an open assistant must be visible inside it.");
+        Click(window, "NewButton");
         window.Hide();
         prompt.Text = "напомни через 25 минут проверить первый отчёт";
         Click(window, "SendButton");
@@ -292,6 +301,61 @@ internal static class UiSmoke
         if (window.TaskbarItemInfo.Overlay is not null || store.LoadJobs().Any(job => job.UnreadCompletion))
             throw new InvalidOperationException("Reading the last chat must clear the badge.");
         Console.WriteLine("PASS WPF task completion badge and notification open the matching chat");
+    }
+
+    private static async Task CheckFileTransfersAsync(AssistantWindow window, string root, AssistantStore store)
+    {
+        string source = Path.Combine(root, "transfer-source");
+        string copy = Path.Combine(root, "transfer-copy");
+        string moved = Path.Combine(root, "transfer-move");
+        foreach (string folder in new[] { source, copy, moved })
+            Directory.CreateDirectory(folder);
+        string original = Path.Combine(source, "report.txt");
+        string copiedFile = Path.Combine(copy, "report.txt");
+        string movedFile = Path.Combine(moved, "report.txt");
+        File.WriteAllText(original, "report content");
+
+        var prompt = (TextBox)window.FindName("Prompt");
+        var approval = (TextBox)window.FindName("ApprovalText");
+        var panel = (FrameworkElement)window.FindName("ApprovalPanel");
+        var send = (Button)window.FindName("SendButton");
+        Click(window, "NewButton");
+        prompt.Text = $"Copy file report.txt from \"{source}\"";
+        Click(window, "SendButton");
+        await WaitForProjectAsync(() => send.IsEnabled);
+        if (store.LoadJobs().First().Status != JobStatus.Waiting || !File.Exists(original))
+            throw new InvalidOperationException("A transfer without a destination must ask for it.");
+        prompt.Text = $"To \"{copy}\"";
+        Click(window, "SendButton");
+        await WaitForProjectAsync(() => panel.IsVisible);
+        if (!approval.Text.Contains(original) || !approval.Text.Contains(copiedFile) || File.Exists(copiedFile))
+            throw new InvalidOperationException("The transfer preview must show both paths before copying.");
+        Click(window, "ApproveButton");
+        await WaitForProjectAsync(() => send.IsEnabled);
+        if (!File.Exists(original) || File.ReadAllText(copiedFile) != "report content")
+            throw new InvalidOperationException("Copying must retain the original.");
+
+        Click(window, "NewButton");
+        prompt.Text = $"Move file report.txt from \"{source}\" to \"{moved}\"";
+        Click(window, "SendButton");
+        await WaitForProjectAsync(() => panel.IsVisible);
+        File.WriteAllText(movedFile, "existing");
+        Click(window, "ApproveButton");
+        await WaitForProjectAsync(() => send.IsEnabled);
+        if (store.LoadJobs().First().Status != JobStatus.Failed || !File.Exists(original) ||
+            File.ReadAllText(movedFile) != "existing")
+            throw new InvalidOperationException("A destination created after approval was requested must be preserved.");
+        File.Delete(movedFile);
+
+        Click(window, "NewButton");
+        prompt.Text = $"Move file report.txt from \"{source}\" to \"{moved}\"";
+        Click(window, "SendButton");
+        await WaitForProjectAsync(() => panel.IsVisible);
+        Click(window, "ApproveButton");
+        await WaitForProjectAsync(() => send.IsEnabled);
+        if (File.Exists(original) || File.ReadAllText(movedFile) != "report content")
+            throw new InvalidOperationException("Moving must transfer the original to the destination.");
+        Console.WriteLine("PASS WPF cross-folder copy and move, clarification, preview and collision protection");
     }
 
     private static async Task CheckFileEditAsync(AssistantWindow window, string root, AssistantStore store, FakeApi api)

@@ -591,6 +591,22 @@ sealed class FakeApi(ModelKind provider) : HttpMessageHandler
             throw new InvalidOperationException("Gemini must receive instructions and tool schemas.");
         if (declarations[0].GetProperty("name").GetString() == "connection_probe")
             return GeminiReply(GeminiCall("connection_probe", "probe", new { value = "ok" }));
+        if (declarations[0].GetProperty("name").GetString() == "propose_file_transfer")
+        {
+            var requests = root.GetProperty("contents").EnumerateArray()
+                .Where(turn => turn.GetProperty("role").GetString() == "user")
+                .Select(turn => turn.GetProperty("parts")[0].GetProperty("text").GetString()).ToArray();
+            var paths = System.Text.RegularExpressions.Regex.Matches(string.Join(" ", requests), "\"([^\"]+)\"");
+            if (paths.Count < 2)
+                return GeminiReply(GeminiCall("answer_file_question", "clarify", new { text = "Where should I put the file?" }));
+            return GeminiReply(GeminiCall("propose_file_transfer", "transfer", new
+            {
+                operation = requests[0]!.StartsWith("Move", StringComparison.Ordinal) ? "move" : "copy",
+                source_folder = paths[0].Groups[1].Value,
+                file_name = "report.txt",
+                destination_folder = paths[1].Groups[1].Value
+            }));
+        }
         if (declarations[0].GetProperty("name").GetString() == "find_project_files")
         {
             var history = root.GetProperty("contents");
