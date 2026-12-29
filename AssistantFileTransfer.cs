@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -7,15 +9,20 @@ using static TapTapCat.AssistantWindow;
 
 namespace TapTapCat;
 
-internal sealed record AssistantFileTransfer(string Source, string Destination, bool Move, long Length, DateTime Modified)
+internal interface IAssistantTransferEntry
 {
-    internal string Review => $"{(Move ? L("Перенести файл", "Move file") : L("Скопировать файл", "Copy file"))}\n{Source}\n→ {Destination}";
+    string Source { get; }
+    string Destination { get; }
+    void VerifyUnchanged(CancellationToken cancellation);
+    Task ExecuteAsync(CancellationToken cancellation);
+}
 
+internal sealed record AssistantFileTransfer(string Source, string Destination, bool Move, long Length, DateTime Modified)
+    : IAssistantTransferEntry
+{
     internal static AssistantFileTransfer Prepare(string sourceFolder, string fileName, string destinationFolder, bool move)
     {
-        if (string.IsNullOrWhiteSpace(fileName) || fileName.Trim() != fileName || fileName.EndsWith('.') ||
-            fileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
-            throw new ArgumentException(L("Укажи точное имя одного файла, включая расширение.", "Enter the exact name of one file."));
+        ValidateName(fileName);
         string source = Path.Combine(sourceFolder, fileName);
         string destination = Path.Combine(destinationFolder, fileName);
         var sourceInfo = new FileInfo(source);
@@ -26,14 +33,19 @@ internal sealed record AssistantFileTransfer(string Source, string Destination, 
         return new(source, destination, move, sourceInfo.Length, sourceInfo.LastWriteTimeUtc);
     }
 
-    internal async Task ExecuteAsync(CancellationToken cancellation)
+    public void VerifyUnchanged(CancellationToken cancellation)
     {
         cancellation.ThrowIfCancellationRequested();
         EditableFile.RejectReparsePoints(Source);
         CheckDestination(Destination, Source, Move);
         var current = new FileInfo(Source);
-        if (current.Length != Length || current.LastWriteTimeUtc != Modified)
-            throw new IOException(L("Исходный файл изменился после предпросмотра.", "The source file changed after preview."));
+        if ((current.Attributes & FileAttributes.Directory) != 0 || current.Length != Length || current.LastWriteTimeUtc != Modified)
+            throw SourceChanged();
+    }
+
+    public async Task ExecuteAsync(CancellationToken cancellation)
+    {
+        VerifyUnchanged(cancellation);
         if (Move)
         {
             File.Move(Source, Destination);
@@ -42,10 +54,13 @@ internal sealed record AssistantFileTransfer(string Source, string Destination, 
 
         string pending = Path.Combine(Path.GetDirectoryName(Destination)!, $".taptapcat-{Guid.NewGuid():N}.tmp");
         using var source = new FileStream(Source, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
+        if (source.Length != Length || File.GetLastWriteTimeUtc(source.SafeFileHandle) != Modified)
+            throw SourceChanged();
+        var staging = new FileStream(pending, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true);
         try
         {
-            await using (var output = new FileStream(pending, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true))
-                await source.CopyToAsync(output, cancellation);
+            await using (staging)
+                await source.CopyToAsync(staging, cancellation);
             cancellation.ThrowIfCancellationRequested();
             File.SetLastWriteTimeUtc(pending, Modified);
             CheckDestination(Destination, Source, move: false);
@@ -58,15 +73,25 @@ internal sealed record AssistantFileTransfer(string Source, string Destination, 
         }
     }
 
-    private static void CheckDestination(string destination, string source, bool move)
+    private IOException SourceChanged() => new(L($"Исходный файл изменился после предпросмотра: {Source}",
+        $"The source file changed after preview: {Source}"));
+
+    internal static void ValidateName(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name.Trim() != name || name.EndsWith('.') ||
+            name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            throw new ArgumentException(L($"Недопустимое имя файла или папки: {name}", $"Invalid file or folder name: {name}"));
+    }
+
+    internal static void CheckDestination(string destination, string source, bool move)
     {
         EditableFile.RejectReparsePoints(Path.GetDirectoryName(destination)!);
         if (AssistantProject.ExistingAttributes(destination) is not null)
             throw new IOException(L($"В папке назначения уже есть такой путь: {destination}",
                 $"The destination already exists: {destination}"));
         if (move && !string.Equals(Path.GetPathRoot(source), Path.GetPathRoot(destination), StringComparison.OrdinalIgnoreCase))
-            throw new IOException(L("Перенос между дисками недоступен. Этот файл можно скопировать.",
-                "Moving between drives is unavailable. The file can be copied."));
+            throw new IOException(L("Перенос между дисками недоступен. Можно использовать копирование.",
+                "Moving between drives is unavailable. You can copy instead."));
     }
 
     internal static string DownloadsFolder()
@@ -79,4 +104,88 @@ internal sealed record AssistantFileTransfer(string Source, string Destination, 
 
     [DllImport("shell32.dll")]
     private static extern int SHGetKnownFolderPath(in Guid folder, uint flags, IntPtr token, out IntPtr path);
+}
+
+internal sealed class AssistantFileTransferBatch
+{
+    private readonly IAssistantTransferEntry[] entries;
+    private readonly bool move;
+    private int FileCount { get; }
+    private int FolderCount => Count - FileCount;
+    internal int Count => entries.Length;
+
+    private AssistantFileTransferBatch(IAssistantTransferEntry[] entries, int fileCount, bool move)
+    {
+        this.entries = entries;
+        this.move = move;
+        FileCount = fileCount;
+    }
+
+    internal string Scope => (FileCount, FolderCount) switch
+    {
+        (0, _) => L($"Папок целиком: {FolderCount}", $"Whole folders: {FolderCount}"),
+        (_, 0) => L($"Файлов: {FileCount}", $"Files: {FileCount}"),
+        _ => L($"Отдельных файлов: {FileCount} · Папок целиком: {FolderCount}",
+            $"Individual files: {FileCount} · Whole folders: {FolderCount}")
+    };
+
+    internal string Review => $"{(move ? L("Перенести", "Move") : L("Скопировать", "Copy"))} · {Scope}\n" +
+        string.Join("\n\n", entries.Select(entry => $"{entry.Source}\n→ {entry.Destination}"));
+
+    internal static AssistantFileTransferBatch Prepare(string source, IReadOnlyList<string> fileNames,
+        IReadOnlyList<string> folderNames, string destination, bool move, CancellationToken cancellation)
+    {
+        EditableFile.RejectReparsePoints(source);
+        EditableFile.RejectReparsePoints(destination);
+        var names = fileNames is ["*"]
+            ? Directory.EnumerateFiles(source).Select(path => Path.GetFileName(path))
+            : fileNames;
+        var entries = new List<IAssistantTransferEntry>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string name in names)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if (!seen.Add(name))
+                throw DuplicateName(name);
+            entries.Add(AssistantFileTransfer.Prepare(source, name, destination, move));
+        }
+        int fileCount = entries.Count;
+        foreach (string name in folderNames)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if (!seen.Add(name))
+                throw DuplicateName(name);
+            entries.Add(AssistantFolderTransfer.Prepare(source, name, destination, move, cancellation));
+        }
+        if (entries.Count == 0)
+            throw new IOException(L("В исходной папке нет файлов для операции.", "There are no files to transfer."));
+        return new(entries.ToArray(), fileCount, move);
+    }
+
+    private static IOException DuplicateName(string name) =>
+        new(L($"Имя повторяется: {name}", $"Duplicate name: {name}"));
+
+    internal async Task<(int Completed, Exception? Error)> ExecuteAsync(CancellationToken cancellation)
+    {
+        int completed = 0;
+        try
+        {
+            // Recheck the entire preview before making the first change.
+            foreach (var entry in entries)
+                entry.VerifyUnchanged(cancellation);
+            foreach (var entry in entries)
+            {
+                await entry.ExecuteAsync(cancellation);
+                completed++;
+            }
+            return (completed, null);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or OperationCanceledException)
+        {
+            return (completed, error);
+        }
+    }
+
+    internal string DescribeCompleted(int count) =>
+        string.Join("\n", entries.Take(count).Select(entry => $"• {entry.Destination}"));
 }

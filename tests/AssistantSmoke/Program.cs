@@ -599,11 +599,21 @@ sealed class FakeApi(ModelKind provider) : HttpMessageHandler
             var paths = System.Text.RegularExpressions.Regex.Matches(string.Join(" ", requests), "\"([^\"]+)\"");
             if (paths.Count < 2)
                 return GeminiReply(GeminiCall("answer_file_question", "clarify", new { text = "Where should I put the file?" }));
+            string transferRequest = requests[0]!;
+            bool allFiles = transferRequest.Contains("все файлы", StringComparison.OrdinalIgnoreCase);
+            bool wholeFolder = transferRequest.Contains("папку", StringComparison.OrdinalIgnoreCase);
+            bool move = transferRequest.StartsWith("Move", StringComparison.Ordinal) ||
+                transferRequest.StartsWith("Перенести", StringComparison.Ordinal) ||
+                transferRequest.StartsWith("Перенеси", StringComparison.Ordinal);
+            string[] fileNames = wholeFolder ? [] : allFiles ? ["*"] :
+                transferRequest.Contains("notes.csv", StringComparison.OrdinalIgnoreCase) ? ["report.txt", "notes.csv"] : ["report.txt"];
+            string source = paths[0].Groups[1].Value;
             return GeminiReply(GeminiCall("propose_file_transfer", "transfer", new
             {
-                operation = requests[0]!.StartsWith("Move", StringComparison.Ordinal) ? "move" : "copy",
-                source_folder = paths[0].Groups[1].Value,
-                file_name = "report.txt",
+                operation = move ? "move" : "copy",
+                source_folder = wholeFolder ? Path.GetDirectoryName(source) : source,
+                file_names = fileNames,
+                folder_names = wholeFolder ? new[] { Path.GetFileName(source) } : [],
                 destination_folder = paths[1].Groups[1].Value
             }));
         }

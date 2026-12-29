@@ -18,7 +18,9 @@ internal sealed record ModelTool(string Name, string Description, JsonElement Pa
         new(name, description, JsonSerializer.SerializeToElement(new
         {
             type = "object",
-            properties = fields.ToDictionary(field => field.Name, field => new { type = field.Type }),
+            properties = fields.ToDictionary(field => field.Name, field => field.Type == "string[]"
+                ? (object)new { type = "array", items = new { type = "string" } }
+                : new { type = field.Type }),
             required = fields.Select(field => field.Name).ToArray(),
             additionalProperties = false
         }));
@@ -39,6 +41,8 @@ internal sealed record ModelTool(string Name, string Description, JsonElement Pa
             {
                 "string" => value.ValueKind == JsonValueKind.String,
                 "integer" => value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out _),
+                "array" => value.ValueKind == JsonValueKind.Array &&
+                    value.EnumerateArray().All(item => item.ValueKind == JsonValueKind.String),
                 _ => false
             };
             if (!valid)

@@ -171,6 +171,7 @@ internal static class UiSmoke
                     CheckMarkdown();
                     await CheckChatLayoutAsync(window, store);
                     await CheckFileTransfersAsync(window, root, store);
+                    await CheckFolderTransfersAsync(window, root, store);
 
                     window.UpdateLayout();
                     SaveImage(window, (int)window.ActualWidth, (int)window.ActualHeight, "assistant-smoke-window.png");
@@ -356,6 +357,155 @@ internal static class UiSmoke
         if (File.Exists(original) || File.ReadAllText(movedFile) != "report content")
             throw new InvalidOperationException("Moving must transfer the original to the destination.");
         Console.WriteLine("PASS WPF cross-folder copy and move, clarification, preview and collision protection");
+
+        string batchSource = Path.Combine(root, "batch-source");
+        string batchCopy = Path.Combine(root, "batch-copy");
+        string batchMove = Path.Combine(root, "batch-move");
+        foreach (string folder in new[] { batchSource, batchCopy, batchMove })
+            Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(batchSource, "report.txt"), "report");
+        File.WriteAllText(Path.Combine(batchSource, "notes.csv"), "notes");
+        Directory.CreateDirectory(Path.Combine(batchSource, "nested"));
+        File.WriteAllText(Path.Combine(batchSource, "nested", "untouched.txt"), "nested");
+
+        string request = $"Copy files report.txt and notes.csv from \"{batchSource}\" to \"{batchCopy}\"";
+        Click(window, "NewButton");
+        prompt.Text = request;
+        Click(window, "SendButton");
+        await WaitForProjectAsync(() => panel.IsVisible);
+        string targetReport = Path.Combine(batchCopy, "report.txt");
+        string targetNotes = Path.Combine(batchCopy, "notes.csv");
+        if (!approval.Text.Contains(targetReport) || !approval.Text.Contains(targetNotes) || Directory.GetFiles(batchCopy).Length != 0)
+            throw new InvalidOperationException("A batch preview must list both files without copying either.");
+        File.WriteAllText(targetNotes, "already here");
+        Click(window, "ApproveButton");
+        await WaitForProjectAsync(() => send.IsEnabled);
+        if (File.Exists(targetReport) || File.ReadAllText(targetNotes) != "already here")
+            throw new InvalidOperationException("A conflict in a later file must block the whole batch before writing.");
+        File.Delete(targetNotes);
+
+        Click(window, "NewButton");
+        prompt.Text = request;
+        Click(window, "SendButton");
+        await WaitForProjectAsync(() => panel.IsVisible);
+        using (File.Open(Path.Combine(batchSource, "notes.csv"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Click(window, "ApproveButton");
+            await WaitForProjectAsync(() => send.IsEnabled);
+        }
+        var partial = store.LoadJobs().First();
+        if (partial.Status != JobStatus.Failed || !partial.Turns.Last().Text.Contains(targetReport) ||
+            File.ReadAllText(targetReport) != "report" || File.Exists(targetNotes))
+            throw new InvalidOperationException("An error during execution must report the files already transferred.");
+        File.Delete(targetReport);
+
+        Click(window, "NewButton");
+        prompt.Text = request;
+        Click(window, "SendButton");
+        await WaitForProjectAsync(() => panel.IsVisible);
+        Click(window, "ApproveButton");
+        await WaitForProjectAsync(() => send.IsEnabled);
+        if (File.ReadAllText(targetReport) != "report" || File.ReadAllText(targetNotes) != "notes" ||
+            Directory.GetFiles(batchSource).Length != 2)
+            throw new InvalidOperationException("Batch copy must keep both originals.");
+
+        Click(window, "NewButton");
+        prompt.Text = $"Перенести все файлы из \"{batchSource}\" в \"{batchMove}\"";
+        Click(window, "SendButton");
+        await WaitForProjectAsync(() => panel.IsVisible);
+        if (approval.Text.Contains("untouched.txt"))
+            throw new InvalidOperationException("The all-files preview must exclude nested files.");
+        Click(window, "ApproveButton");
+        await WaitForProjectAsync(() => send.IsEnabled);
+        if (Directory.GetFiles(batchSource).Length != 0 || Directory.GetFiles(batchMove).Length != 2 ||
+            !File.Exists(Path.Combine(batchSource, "nested", "untouched.txt")))
+            throw new InvalidOperationException("Batch move must move only the files in the approved preview.");
+        Console.WriteLine("PASS WPF batch copy and move, full preview, preflight and top-level selection");
+    }
+
+    private static async Task CheckFolderTransfersAsync(AssistantWindow window, string root, AssistantStore store)
+    {
+        string source = Path.Combine(root, "Archive");
+        string copy = Path.Combine(root, "folder-copy");
+        string move = Path.Combine(root, "folder-move");
+        Directory.CreateDirectory(Path.Combine(source, "nested", "empty"));
+        Directory.CreateDirectory(copy);
+        Directory.CreateDirectory(move);
+        File.WriteAllText(Path.Combine(source, "nested", "data.txt"), "nested content");
+        string copied = Path.Combine(copy, "Archive");
+        string moved = Path.Combine(move, "Archive");
+
+        var prompt = (TextBox)window.FindName("Prompt");
+        var panel = (FrameworkElement)window.FindName("ApprovalPanel");
+        var approval = (TextBox)window.FindName("ApprovalText");
+        var send = (Button)window.FindName("SendButton");
+        string copyRequest = $"Скопируй папку \"{source}\" в \"{copy}\"";
+
+        Click(window, "NewButton");
+        prompt.Text = copyRequest;
+        Click(window, "SendButton");
+        await WaitForProjectAsync(() => panel.IsVisible);
+        if (!approval.Text.Contains(source) || !approval.Text.Contains(copied) || Directory.Exists(copied))
+            throw new InvalidOperationException("A whole folder must appear in the preview without being copied.");
+        File.WriteAllText(Path.Combine(source, "nested", "added.txt"), "added after preview");
+        Click(window, "ApproveButton");
+        await WaitForProjectAsync(() => send.IsEnabled);
+        if (store.LoadJobs().First().Status != JobStatus.Failed || Directory.Exists(copied))
+            throw new InvalidOperationException("A change inside the folder must invalidate its preview before copying.");
+
+        Click(window, "NewButton");
+        prompt.Text = $"Скопируй папку \"{source}\" в \"{Path.Combine(source, "nested")}\"";
+        Click(window, "SendButton");
+        await WaitForProjectAsync(() => send.IsEnabled || panel.IsVisible);
+        if (panel.IsVisible || store.LoadJobs().First().Status != JobStatus.Failed)
+            throw new InvalidOperationException("A folder cannot be copied into its own subtree.");
+
+        Click(window, "NewButton");
+        prompt.Text = copyRequest;
+        Click(window, "SendButton");
+        await WaitForProjectAsync(() => panel.IsVisible);
+        using (File.Open(Path.Combine(source, "nested", "data.txt"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Click(window, "ApproveButton");
+            await WaitForProjectAsync(() => send.IsEnabled);
+        }
+        if (store.LoadJobs().First().Status != JobStatus.Failed || Directory.EnumerateFileSystemEntries(copy).Any())
+            throw new InvalidOperationException("A failed folder copy must leave neither a partial copy nor a staging directory.");
+
+        Click(window, "NewButton");
+        prompt.Text = copyRequest;
+        Click(window, "SendButton");
+        await WaitForProjectAsync(() => panel.IsVisible);
+        Click(window, "ApproveButton");
+        await WaitForProjectAsync(() => send.IsEnabled);
+        if (File.ReadAllText(Path.Combine(copied, "nested", "data.txt")) != "nested content" ||
+            !Directory.Exists(Path.Combine(copied, "nested", "empty")) || !Directory.Exists(source))
+            throw new InvalidOperationException("Folder copy must preserve the whole tree and the source.");
+
+        Click(window, "NewButton");
+        prompt.Text = $"Перенеси папку \"{source}\" в \"{move}\"";
+        Click(window, "SendButton");
+        await WaitForProjectAsync(() => panel.IsVisible);
+        Directory.CreateDirectory(moved);
+        File.WriteAllText(Path.Combine(moved, "existing.txt"), "keep");
+        Click(window, "ApproveButton");
+        await WaitForProjectAsync(() => send.IsEnabled);
+        if (store.LoadJobs().First().Status != JobStatus.Failed || !Directory.Exists(source) ||
+            File.ReadAllText(Path.Combine(moved, "existing.txt")) != "keep")
+            throw new InvalidOperationException("Moving a folder must preserve an existing destination.");
+        File.Delete(Path.Combine(moved, "existing.txt"));
+        Directory.Delete(moved);
+
+        Click(window, "NewButton");
+        prompt.Text = $"Перенеси папку \"{source}\" в \"{move}\"";
+        Click(window, "SendButton");
+        await WaitForProjectAsync(() => panel.IsVisible);
+        Click(window, "ApproveButton");
+        await WaitForProjectAsync(() => send.IsEnabled);
+        if (Directory.Exists(source) || File.ReadAllText(Path.Combine(moved, "nested", "added.txt")) != "added after preview" ||
+            !Directory.Exists(Path.Combine(moved, "nested", "empty")))
+            throw new InvalidOperationException("Folder move must preserve the whole tree in the destination.");
+        Console.WriteLine("PASS WPF whole-folder copy and move, nested and empty directories, stale previews and collisions");
     }
 
     private static async Task CheckFileEditAsync(AssistantWindow window, string root, AssistantStore store, FakeApi api)
