@@ -30,13 +30,13 @@ public partial class AssistantWindow
     private void InitializeCatAccess()
     {
         catAccess = store.ReadSetting(CatAccessSetting, CatAccess.Careful);
-        CatAccessPicker.Items.Add(L("Аккуратный котик", "Careful cat"));
-        CatAccessPicker.Items.Add(L("Опасный котик", "Dangerous cat"));
+        CatAccessPicker.Items.Add(L("Аккуратный режим", "Careful mode"));
+        CatAccessPicker.Items.Add(L("Расширенный доступ", "Extended access"));
         CatAccessPicker.SelectedIndex = catAccess == CatAccess.Dangerous ? 1 : 0;
         AutomationProperties.SetName(CatAccessPicker, L("Режим доступа котика", "Cat access mode"));
         CatAccessPicker.ToolTip = L(
-            "Аккуратный котик спрашивает перед командами и Git, если ты их прямо не попросил. Опасный выполняет сразу, если ты не попросил спросить.",
-            "Careful cat asks before running commands and Git unless you requested them directly. Dangerous cat runs them unless you ask it to confirm.");
+            "Аккуратный режим запрашивает подтверждение команд и Git, если ты их прямо не попросил. Расширенный доступ выполняет их сразу, если ты не попросил спросить.",
+            "Careful mode asks before running commands and Git unless you requested them directly. Extended access runs them unless you ask it to confirm.");
     }
 
     private void ChangeCatAccess(object sender, SelectionChangedEventArgs e)

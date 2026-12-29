@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Data.Sqlite;
 
 namespace TapTapCat;
@@ -41,12 +43,26 @@ internal sealed class ProjectCheckpoint
     public Dictionary<string, string> CompletedCommands { get; init; } = [];
 }
 
-internal sealed class AssistantJob
+internal sealed class AssistantJob : INotifyPropertyChanged
 {
+    private JobStatus status;
     public string Id { get; init; } = Guid.NewGuid().ToString("N");
     public string Title { get; init; } = "";
     public DateTimeOffset Created { get; init; } = DateTimeOffset.UtcNow;
-    public JobStatus Status { get; set; }
+    public JobStatus Status
+    {
+        get => status;
+        set
+        {
+            if (value == status)
+                return;
+            status = value;
+            PropertyChanged?.Invoke(this, new(nameof(StatusLabel)));
+        }
+    }
+    [JsonIgnore]
+    public string StatusLabel => AssistantWindow.DescribeJobStatus(Status);
+    public event PropertyChangedEventHandler? PropertyChanged;
     public bool UnreadCompletion { get; set; }
     public List<JobFile> Files { get; init; } = [];
     public List<JobFile> Results { get; init; } = [];
@@ -63,6 +79,7 @@ internal sealed class AssistantJob
     public FileEditPreferences FilePreferences { get; set; } = new();
     public ProjectCheckpoint? ProjectCheckpoint { get; set; }
     public int? FileTransferStart { get; set; }
+    public TransferDetails? LastTransfer { get; set; }
 
     internal void AddStep(string text)
     {

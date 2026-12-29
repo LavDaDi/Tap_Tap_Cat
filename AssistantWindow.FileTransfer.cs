@@ -109,7 +109,13 @@ public partial class AssistantWindow
         var fileNames = values.GetProperty("file_names").EnumerateArray().Select(value => value.GetString()!).ToArray();
         var folderNames = values.GetProperty("folder_names").EnumerateArray().Select(value => value.GetString()!).ToArray();
         VerifyRequestedItems(fileNames, folderNames, userMessages);
-        var batch = await Task.Run(() => AssistantFileTransferBatch.Prepare(source, fileNames, folderNames, destination, move, cancellation), cancellation);
+        int requestIndex = job.Turns.FindLastIndex(turn => turn.Role == "user");
+        var (batch, details) = await Task.Run(() =>
+        {
+            var prepared = AssistantFileTransferBatch.Prepare(source, fileNames, folderNames, destination, move, cancellation);
+            return (prepared, prepared.Describe(requestIndex, destination));
+        }, cancellation);
+        job.LastTransfer = details;
         string review = batch.Review;
         if (!await ReviewProjectActionAsync(job, call, review, cancellation))
         {

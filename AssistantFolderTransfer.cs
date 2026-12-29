@@ -16,6 +16,7 @@ internal sealed class AssistantFolderTransfer : IAssistantTransferEntry
     private readonly List<TreeEntry> tree;
     public string Source { get; }
     public string Destination { get; }
+    internal int DescendantCount => tree.Count - 1;
 
     private AssistantFolderTransfer(string source, string destination, bool move, List<TreeEntry> tree)
     {
@@ -85,6 +86,28 @@ internal sealed class AssistantFolderTransfer : IAssistantTransferEntry
         {
             Directory.Delete(staging, recursive: true);
             throw;
+        }
+    }
+
+    internal IEnumerable<TransferDetailRow> DescribeTree()
+    {
+        yield return new(Path.GetFileName(Source), true, 0, tree.Count == 1);
+        var childrenByParent = tree.Skip(1).ToLookup(entry =>
+            Path.GetDirectoryName(entry.RelativePath) is { Length: > 0 } parent ? parent : ".");
+        var pending = new Stack<(TreeEntry Entry, int Depth)>();
+        AddChildren(".", 1);
+        while (pending.TryPop(out var item))
+        {
+            yield return new(Path.GetFileName(item.Entry.RelativePath), item.Entry.IsDirectory, item.Depth,
+                item.Entry.IsDirectory && !childrenByParent.Contains(item.Entry.RelativePath));
+            if (item.Entry.IsDirectory)
+                AddChildren(item.Entry.RelativePath, item.Depth + 1);
+        }
+
+        void AddChildren(string path, int depth)
+        {
+            foreach (var child in childrenByParent[path].Reverse())
+                pending.Push((child, depth));
         }
     }
 

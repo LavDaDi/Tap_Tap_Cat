@@ -3,11 +3,23 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using static TapTapCat.AssistantWindow;
 
 namespace TapTapCat;
+
+internal sealed record TransferDetailRow(string Name, bool IsFolder, int Depth, bool IsEmpty = false)
+{
+    [JsonIgnore]
+    public double Indent => Math.Min(Depth, 8) * 11;
+    [JsonIgnore]
+    public string EmptyLabel => IsEmpty ? L("Пусто", "Empty") : "";
+}
+
+internal sealed record TransferDetails(int RequestIndex, bool Move, int Count, string Source, string Destination,
+    string DestinationFolder, TransferDetailRow[] Rows, int Omitted);
 
 internal interface IAssistantTransferEntry
 {
@@ -188,4 +200,24 @@ internal sealed class AssistantFileTransferBatch
 
     internal string DescribeCompleted(int count) =>
         string.Join("\n", entries.Take(count).Select(entry => $"• {entry.Destination}"));
+
+    internal TransferDetails Describe(int requestIndex, string destinationFolder)
+    {
+        const int displayLimit = 160;
+        var rows = new List<TransferDetailRow>();
+        int total = entries.Length;
+        foreach (var entry in entries)
+        {
+            if (entry is AssistantFolderTransfer folder)
+            {
+                total += folder.DescendantCount;
+                if (rows.Count < displayLimit)
+                    rows.AddRange(folder.DescribeTree().Take(displayLimit - rows.Count));
+            }
+            else if (rows.Count < displayLimit)
+                rows.Add(new(Path.GetFileName(entry.Source), false, 0));
+        }
+        return new(requestIndex, move, Count, entries[0].Source, entries[0].Destination,
+            destinationFolder, rows.ToArray(), total - rows.Count);
+    }
 }

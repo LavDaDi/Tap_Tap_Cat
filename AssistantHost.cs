@@ -35,7 +35,7 @@ internal sealed class AssistantHost : IDisposable
         this.openPetSettings = openPetSettings;
         this.appearance = appearance;
         store = AssistantStore.ForCurrentUser();
-        DesktopTheme.Apply(store.ReadSetting("darkTheme", false));
+        DesktopTheme.Apply(store.ReadSetting("darkTheme", true));
         models = new AssistantModels(http) { IsPaused = store.ReadSetting("assistantPaused", false) };
         google = new AssistantGoogle(http, store);
         voice = new AssistantVoice(store.Root);

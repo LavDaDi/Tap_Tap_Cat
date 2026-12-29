@@ -32,6 +32,7 @@ internal static class UiSmoke
                 try
                 {
                     using var store = new AssistantStore(root);
+                    store.WriteSetting("darkTheme", false);
                     var chatApi = new FakeApi(ModelKind.Gemini);
                     using var http = new HttpClient(chatApi);
                     var cat = new CatWindow();
@@ -45,7 +46,7 @@ internal static class UiSmoke
                     window.SetPetAppearance(pet);
                     window.PresentCompact(_ => { });
                     window.UpdateLayout();
-                    if (!window.IsCompact || !window.IsVisible ||
+                    if (!window.IsCompact || !window.IsVisible || !((Button)window.FindName("SetupButton")).IsVisible ||
                         ((TextBlock)window.FindName("PetHeading")).Text != pet.DisplayName ||
                         ((CatSprite)window.FindName("PetAvatar")).FindName("KroshModel") is not FrameworkElement { IsVisible: true })
                         throw new InvalidOperationException("The mini-chat did not open with the pet's avatar and name.");
@@ -260,6 +261,7 @@ internal static class UiSmoke
 
     private static void CheckCompletionNotifications(AssistantWindow window, AssistantStore store, PetSettings pet)
     {
+        var previouslyUnread = store.LoadJobs().Where(job => job.UnreadCompletion).Select(job => job.Id).ToHashSet();
         var completions = new System.Collections.Generic.List<AssistantJob>();
         window.JobCompleted += job =>
         {
@@ -283,10 +285,13 @@ internal static class UiSmoke
             throw new InvalidOperationException("A background completion must show a badge on the minimized chat window.");
 
         Click(window, "NewButton");
+        window.Hide();
         prompt.Text = "напомни через 30 минут проверить второй отчёт";
         Click(window, "SendButton");
-        if (completions.Count != 2 || store.LoadJobs().Count(job => job.UnreadCompletion) != 2)
-            throw new InvalidOperationException("Two background completions must be saved as unread.");
+        var newUnread = store.LoadJobs().Where(job => job.UnreadCompletion && !previouslyUnread.Contains(job.Id))
+            .Select(job => job.Id).ToHashSet();
+        if (completions.Count != 2 || !newUnread.SetEquals(completions.Select(job => job.Id)))
+            throw new InvalidOperationException($"Two background completions must be saved as unread. Events: {completions.Count}, unread: {newUnread.Count}.");
 
         var notice = new FocusNotice(pet, completions[0].Title, () => window.PresentJob(completions[0].Id));
         notice.Show();
@@ -299,8 +304,9 @@ internal static class UiSmoke
             throw new InvalidOperationException("Clicking a notification must read only its own chat.");
 
         jobs.SelectedItem = completions[1];
-        if (window.TaskbarItemInfo.Overlay is not null || store.LoadJobs().Any(job => job.UnreadCompletion))
-            throw new InvalidOperationException("Reading the last chat must clear the badge.");
+        var remaining = store.LoadJobs().Where(job => job.UnreadCompletion).Select(job => job.Id).ToHashSet();
+        if (!remaining.SetEquals(previouslyUnread) || (window.TaskbarItemInfo.Overlay is null) != (remaining.Count == 0))
+            throw new InvalidOperationException("Reading both chats must remove their unread badges.");
         Console.WriteLine("PASS WPF task completion badge and notification open the matching chat");
     }
 
@@ -440,6 +446,7 @@ internal static class UiSmoke
         var approval = (TextBox)window.FindName("ApprovalText");
         var send = (Button)window.FindName("SendButton");
         string copyRequest = $"Скопируй папку \"{source}\" в \"{copy}\"";
+        ClickThemeMenu(window);
 
         Click(window, "NewButton");
         prompt.Text = copyRequest;
@@ -447,6 +454,14 @@ internal static class UiSmoke
         await WaitForProjectAsync(() => panel.IsVisible);
         if (!approval.Text.Contains(source) || !approval.Text.Contains(copied) || Directory.Exists(copied))
             throw new InvalidOperationException("A whole folder must appear in the preview without being copied.");
+        window.Width = 1260;
+        window.UpdateLayout();
+        if (window.FindName("TransferDetailsPane") is not FrameworkElement { IsVisible: true } ||
+            window.FindName("TransferRoute") is not FrameworkElement { IsVisible: true } ||
+            ((ItemsControl)window.FindName("TransferEntries")).Items.OfType<TransferDetailRow>()
+                .SingleOrDefault(row => row.Name == "empty") is not { IsFolder: true, IsEmpty: true, Depth: 2 })
+            throw new InvalidOperationException("Wide chat must display the verified folder tree and transfer paths.");
+        SaveImage(window, (int)window.ActualWidth, (int)window.ActualHeight, "assistant-transfer-redesign.png");
         File.WriteAllText(Path.Combine(source, "nested", "added.txt"), "added after preview");
         Click(window, "ApproveButton");
         await WaitForProjectAsync(() => send.IsEnabled);
@@ -505,6 +520,7 @@ internal static class UiSmoke
         if (Directory.Exists(source) || File.ReadAllText(Path.Combine(moved, "nested", "added.txt")) != "added after preview" ||
             !Directory.Exists(Path.Combine(moved, "nested", "empty")))
             throw new InvalidOperationException("Folder move must preserve the whole tree in the destination.");
+        ClickThemeMenu(window);
         Console.WriteLine("PASS WPF whole-folder copy and move, nested and empty directories, stale previews and collisions");
     }
 
@@ -682,20 +698,20 @@ internal static class UiSmoke
         if (((ContentControl)window.FindName("SideReview")).Content != review)
             throw new InvalidOperationException("Wide chat must show review in the right column.");
         SaveImage(window, (int)window.ActualWidth, (int)window.ActualHeight, "redesign-project-light.png");
-        Click(window, "ThemeButton");
+        ClickThemeMenu(window);
         window.UpdateLayout();
-        if (!store.ReadSetting("darkTheme", false) || window.Background is not SolidColorBrush { Color.R: 0x19 } ||
+        if (!store.ReadSetting("darkTheme", false) || window.Background is not SolidColorBrush { Color.R: 0x13 } ||
             changes.Items.Count != 2)
             throw new InvalidOperationException("Dark mode must persist and keep the active review.");
         var transcript = (ItemsControl)window.FindName("Transcript");
         if (transcript.ItemContainerGenerator.ContainerFromIndex(transcript.Items.Count - 1) is not ContentPresenter bubble ||
             transcript.ItemTemplate.FindName("AssistantText", bubble) is not ChatMarkdown reply ||
-            reply.Document.Blocks.FirstBlock is not Paragraph { Foreground: SolidColorBrush { Color.R: 0xED } })
+            reply.Document.Blocks.FirstBlock is not Paragraph { Foreground: SolidColorBrush { Color.R: 0xF0 } })
             throw new InvalidOperationException("Formatted assistant responses must use the dark theme foreground.");
-        if (jobs.ItemContainerGenerator.ContainerFromItem(current) is not ListBoxItem { Foreground: SolidColorBrush { Color.R: 0xED } })
+        if (jobs.ItemContainerGenerator.ContainerFromItem(current) is not ListBoxItem { Foreground: SolidColorBrush { Color.R: 0xF0 } })
             throw new InvalidOperationException("Task history must use the dark theme foreground.");
         SaveImage(window, (int)window.ActualWidth, (int)window.ActualHeight, "redesign-project-dark.png");
-        Click(window, "ThemeButton");
+        ClickThemeMenu(window);
         window.Width = 860;
         window.UpdateLayout();
         if (((ContentControl)window.FindName("InlineReview")).Content != review || changes.Items.Count != 2)
@@ -964,6 +980,17 @@ internal static class UiSmoke
 
     private static void Click(Window window, string name) =>
         ((Button)window.FindName(name)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+    private static void ClickThemeMenu(AssistantWindow window)
+    {
+        Click(window, "SetupButton");
+        var menu = ((Button)window.FindName("SetupButton")).ContextMenu;
+        if (!menu.IsOpen || menu.Items.OfType<MenuItem>().Count() != 3 ||
+            menu.Items.OfType<MenuItem>().SingleOrDefault(item => item.Name == "ThemeButton") is not { } theme)
+            throw new InvalidOperationException("Settings must open a menu with models, pet and appearance.");
+        theme.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        menu.IsOpen = false;
+    }
 
     private static PetSettings CheckPetSettings(string root)
     {

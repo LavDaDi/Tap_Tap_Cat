@@ -69,30 +69,30 @@ public partial class AssistantWindow : Window
         this.hotkeys = hotkeys;
         this.openPetSettings = openPetSettings;
         this.petName = petName;
-        darkTheme = store.ReadSetting("darkTheme", false);
-        historyWidth = ReadPanelWidth("historyWidth", 212);
-        reviewWidth = ReadPanelWidth("reviewWidth", 370);
+        darkTheme = store.ReadSetting("darkTheme", true);
+        historyWidth = ReadPanelWidth("historyWidth", 232);
+        reviewWidth = ReadPanelWidth("reviewWidth", 312);
+        DesktopTheme.Apply(darkTheme);
         InitializeComponent();
+        Width = Math.Min(Width, SystemParameters.WorkArea.Width);
+        Height = Math.Min(Height, SystemParameters.WorkArea.Height);
+        SourceInitialized += (_, _) => DesktopTheme.ApplyCaption(this, darkTheme);
         Transcript.ItemsSource = transcriptLines;
         HistoryDivider.ToolTip = L("Ширина списка поручений", "Task list width");
-        ReviewDivider.ToolTip = L("Ширина панели правок", "Changes panel width");
+        ReviewDivider.ToolTip = L("Ширина панели деталей", "Details panel width");
         System.Windows.Automation.AutomationProperties.SetName(HistoryDivider, (string)HistoryDivider.ToolTip);
         System.Windows.Automation.AutomationProperties.SetName(ReviewDivider, (string)ReviewDivider.ToolTip);
         InitializeCatAccess();
         SizeChanged += (_, _) => PlaceReview();
         Title = $"{petName} · Tap Tap Cat";
         HistoryTitle.Text = L("Поручения", "Tasks");
-        NewButton.Content = L("Новое поручение", "New task");
+        NewLabel.Text = L("Новое поручение", "New task");
+        System.Windows.Automation.AutomationProperties.SetName(NewButton, NewLabel.Text);
         RemindersButton.Content = L("Напоминания", "Reminders");
+        RecentTasksLabel.Text = L("Недавние", "Recent");
         DeleteChatButton.Content = L("Удалить чат", "Delete chat");
         BackButton.Content = L("Назад", "Back");
-        SetupButton.Content = L("Настройки", "Settings");
-        PetSettingsItem.Header = L("Питомец и предпросмотр", "Pet and preview");
-        PetSettingsItem.IsEnabled = openPetSettings is not null;
-        ConnectionsItem.Header = L("Модель и подключения", "Model and connections");
-        RefreshThemeButton();
-        ExpandButton.Content = L("Развернуть", "Expand");
-        PromptHint.Text = L("Напиши питомцу…", "Message your pet…");
+        InitializeAssistantLayout();
         EmptyHeading.Text = L("Чем помочь?", "How can I help?");
         TimerExample.Content = L("Поставь таймер на 30 минут", "Set a timer for 30 minutes");
         ConnectModelButton.Content = L("Настроить модель", "Set up a model");
@@ -101,8 +101,8 @@ public partial class AssistantWindow : Window
         AttachButton.ToolTip = L("Приложить файлы", "Attach files");
         System.Windows.Automation.AutomationProperties.SetName(AttachButton, (string)AttachButton.ToolTip);
         LabelIcon(ClearButton, L("Убрать вложения", "Clear attachments"));
-        ApproveButton.Content = L("Подтвердить действие", "Confirm action");
-        DeclineButton.Content = L("Отклонить", "Decline");
+        ApproveButton.Content = L("Подтвердить", "Confirm");
+        DeclineButton.Content = L("Отменить", "Cancel");
         System.Windows.Automation.AutomationProperties.SetName(Prompt, L("Текст просьбы", "Request text"));
         history = store.LoadJobs();
         foreach (var job in history.Where(job => job.Status == JobStatus.Working))
@@ -164,8 +164,8 @@ public partial class AssistantWindow : Window
             }
             else
             {
-                Width = Math.Min(1260, SystemParameters.WorkArea.Width);
-                Height = Math.Min(760, SystemParameters.WorkArea.Height);
+                Width = Math.Min(1400, SystemParameters.WorkArea.Width);
+                Height = Math.Min(844, SystemParameters.WorkArea.Height);
                 UpdateLayout();
                 Native.CenterAssistant(new WindowInteropHelper(this).Handle);
             }
@@ -185,8 +185,8 @@ public partial class AssistantWindow : Window
 
         WindowState = WindowState.Normal;
         SetCompact(true);
-        Width = 420;
-        Height = 505;
+        Width = Math.Min(416, SystemParameters.WorkArea.Width);
+        Height = Math.Min(592, SystemParameters.WorkArea.Height);
         ShowAndFocus(() => position(new WindowInteropHelper(this).Handle));
     }
 
@@ -211,11 +211,10 @@ public partial class AssistantWindow : Window
         MinWidth = compact ? 0 : 610;
         MinHeight = compact ? 0 : 480;
         ResizeMode = compact ? ResizeMode.NoResize : ResizeMode.CanResize;
-        ChatPane.Margin = compact ? new Thickness(12) : new Thickness(18, 16, 18, 18);
-        HistoryPane.Visibility = SetupButton.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        ChatPane.Margin = compact ? new Thickness(16, 13, 16, 14) : new Thickness(24, 19, 24, 14);
+        ChatTitle.FontSize = compact ? 19 : 27;
+        HistoryPane.Visibility = SettingsLabel.Visibility = ModelPill.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         ExpandButton.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
-        ThemeButton.Visibility = ActiveModel.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-        PetReminder.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
         Refresh();
     }
 
@@ -241,18 +240,23 @@ public partial class AssistantWindow : Window
     {
         petAppearance = settings;
         PetAvatar.ApplyAppearance(settings with { Edge = ScreenEdge.Right });
+        UpdateMessageAvatar(settings);
         SetPetName(settings.DisplayName);
     }
 
     internal void RefreshPetReminder()
     {
         if (!IsCompact)
+        {
+            PetReminder.Visibility = Visibility.Collapsed;
+            AssistantSubtitle.Visibility = Visibility.Visible;
             return;
+        }
 
         var reminder = store.ActiveReminders().FirstOrDefault();
-        PetReminder.Text = reminder is null
-            ? L("Нет предстоящих напоминаний", "No upcoming reminders")
-            : $"{L("Ближайшее", "Next")} · {reminder.Due.LocalDateTime:g}\n{reminder.Title}";
+        PetReminder.Visibility = reminder is null ? Visibility.Collapsed : Visibility.Visible;
+        AssistantSubtitle.Visibility = reminder is null ? Visibility.Visible : Visibility.Collapsed;
+        PetReminder.Text = reminder is null ? "" : $"{L("Ближайшее", "Next")} · {reminder.Due.LocalDateTime:g}\n{reminder.Title}";
     }
 
     internal void SetVoiceState(string text) => VoiceState.Text = text;
@@ -320,19 +324,9 @@ public partial class AssistantWindow : Window
         if (exiting)
             return;
         RefreshPetReminder();
-        State.Visibility = selected is null ? Visibility.Collapsed : Visibility.Visible;
+        StatusBadge.Visibility = ChatHeaderRule.Visibility = selected is null ? Visibility.Collapsed : Visibility.Visible;
         EmptyChat.Visibility = selected is null ? Visibility.Visible : Visibility.Collapsed;
-        State.Text = selected is null ? L("Что поручить питомцу?", "What would you like to delegate?") : selected.Status switch
-        {
-            JobStatus.Working => workStage ?? L("В работе…", "Working…"),
-            JobStatus.Waiting => L("Ждёт ответа", "Waiting for input"),
-            JobStatus.Approval => L("Ждёт подтверждения", "Awaiting confirmation"),
-            JobStatus.Done => L("Готово", "Done"),
-            JobStatus.Stopped or JobStatus.Cancelled => L("Остановлено", "Stopped"),
-            JobStatus.Paused => L("На паузе. Прогресс сохранён.", "Paused. Progress saved."),
-            JobStatus.Uncertain => L("Проверь результат действия перед новым поручением", "Check the outcome before retrying"),
-            _ => L("Ошибка", "Failed")
-        };
+        State.Text = selected?.Status == JobStatus.Working && workStage is not null ? workStage : selected?.StatusLabel ?? "";
         TaskDetails.Header = L("Общие детали чата", "Chat-wide details");
         TaskSteps.ItemsSource = null;
         TaskDetails.Visibility = Visibility.Collapsed;
@@ -350,11 +344,12 @@ public partial class AssistantWindow : Window
         if (shownApproval is not null)
             ApprovalText.Text = IsProjectCommand(shownApproval)
                 ? projectCommandReview?.Description ?? "" : AssistantRunner.Review(shownApproval);
+        RefreshTransferPresentation();
         bool busy = active is not null;
         WorkProgress.Visibility = busy && selected?.Status == JobStatus.Working ? Visibility.Visible : Visibility.Collapsed;
         var options = Options;
         ChatTitle.Text = selected?.Title ?? "";
-        ChatTitle.Visibility = selected is null || IsCompact ? Visibility.Collapsed : Visibility.Visible;
+        ChatTitle.Visibility = selected is null ? Visibility.Collapsed : Visibility.Visible;
         ActiveModel.Text = options.Kind switch
         {
             ModelKind.Gemini => $"Google Gemini · {options.Model}",
@@ -362,6 +357,8 @@ public partial class AssistantWindow : Window
             ModelKind.Ollama => $"Ollama · {options.Model}",
             _ => L("Таймеры и напоминания", "Timers and reminders")
         };
+        ConnectionsSubtitle.Text = ActiveModel.Text;
+        ModelIndicator.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, options.Kind == ModelKind.None ? "Muted" : "Plum");
         ConnectModelButton.Visibility = !models.IsPaused && options.Kind == ModelKind.None ? Visibility.Visible : Visibility.Collapsed;
         DeleteChatButton.IsEnabled = CanDeleteChat;
         DeleteChatButton.Visibility = selected is null ? Visibility.Collapsed : Visibility.Visible;
@@ -370,7 +367,7 @@ public partial class AssistantWindow : Window
         bool workingInThisChat = busy && selected is not null && selected == activeJob;
         bool canClarify = selected is { ProjectCheckpoint: not null, Status: not JobStatus.Uncertain } &&
             (!busy || workingInThisChat);
-        PromptHint.Text = canClarify ? L("Уточнить поручение…", "Clarify the task…") : L("Напиши питомцу…", "Message your pet…");
+        PromptHint.Text = canClarify ? L("Уточни поручение…", "Clarify the task…") : L("Напиши сообщение…", "Write a message…");
         LabelIcon(PauseTaskButton, pauseRequested ? L("Ставлю на паузу…", "Pausing…") : L("Пауза", "Pause"));
         PauseTaskButton.Visibility = workingInThisChat ? Visibility.Visible : Visibility.Collapsed;
         PauseTaskButton.IsEnabled = !pauseRequested && stopRequest is null;
@@ -381,6 +378,7 @@ public partial class AssistantWindow : Window
         SendButton.IsEnabled = !busy && selected?.Status != JobStatus.Uncertain;
         SetupButton.IsEnabled = !busy;
         RefreshEditableFile(busy, options);
+        RefreshStatusBadge(busy);
         CatAccessPicker.IsEnabled = !busy;
         bool reviewingProjectCommand = projectCommandReview is { } review && review.Job == selected && shownApproval == review.Call;
         ApproveButton.IsEnabled = (!busy || reviewingProjectCommand) &&
@@ -401,6 +399,7 @@ public partial class AssistantWindow : Window
             ? L($"{provider} получит сообщения, текст прочитанных файлов и вложений, а также результаты инструментов.",
                 $"{provider} receives messages, text from files and attachments it reads, and tool results.")
             : "";
+        DataNotice.Visibility = DataNotice.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void RefreshTranscript()
@@ -806,8 +805,10 @@ public partial class AssistantWindow : Window
 
     private void OpenSettingsMenu(object sender, RoutedEventArgs e)
     {
-        SetupButton.ContextMenu.PlacementTarget = SetupButton;
-        SetupButton.ContextMenu.IsOpen = true;
+        var menu = SetupButton.ContextMenu;
+        menu.PlacementTarget = SetupButton;
+        menu.HorizontalOffset = SetupButton.ActualWidth - menu.Width;
+        menu.IsOpen = true;
     }
 
     private void OpenPetSettings(object sender, RoutedEventArgs e) => openPetSettings?.Invoke();
@@ -816,21 +817,23 @@ public partial class AssistantWindow : Window
     {
         darkTheme = !darkTheme;
         DesktopTheme.Apply(darkTheme);
+        DesktopTheme.ApplyCaption(this, darkTheme);
         store.WriteSetting("darkTheme", darkTheme);
         RefreshThemeButton();
     }
-
-    private void RefreshThemeButton() => ThemeButton.Content = darkTheme
-        ? L("Светлая тема", "Light theme") : L("Тёмная тема", "Dark theme");
 
     private void PlaceReview()
     {
         if (ReviewPane is null)
             return;
-        bool show = EditablePath is not null;
+        bool showEdits = EditablePath is not null;
         const double minimumHistory = 166, minimumChat = 340, minimumReview = 238;
         double width = double.IsFinite(ActualWidth) && ActualWidth > 0 ? ActualWidth : Width;
-        bool side = show && !IsCompact && width >= 1010;
+        bool wide = !IsCompact && width >= 1010;
+        bool showTransfer = wide && CurrentTransfer is not null;
+        bool side = wide && (showEdits || showTransfer);
+        TransferDetailsPane.Visibility = showTransfer ? Visibility.Visible : Visibility.Collapsed;
+        EditReviewLayout.Visibility = showTransfer ? Visibility.Collapsed : Visibility.Visible;
         HistoryDivider.Visibility = IsCompact ? Visibility.Collapsed : Visibility.Visible;
         ReviewDivider.Visibility = side ? Visibility.Visible : Visibility.Collapsed;
         Prompt.MaxHeight = Math.Clamp(ActualHeight * 0.27, 110, 250);
@@ -852,7 +855,7 @@ public partial class AssistantWindow : Window
             other.Content = null;
             target.Content = ReviewPane;
         }
-        ReviewPane.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        ReviewPane.Visibility = showEdits || showTransfer ? Visibility.Visible : Visibility.Collapsed;
         ReviewScroll.MaxHeight = side ? double.PositiveInfinity : 360;
     }
 

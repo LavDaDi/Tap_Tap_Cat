@@ -1,16 +1,21 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <SolidColorBrush x:Key="Paper" Color="#FCFCFB" />
+    <SolidColorBrush x:Key="Paper" Color="#F7F9FA" />
     <SolidColorBrush x:Key="Surface" Color="#FFFFFF" />
-    <SolidColorBrush x:Key="Ink" Color="#1B263B" />
-    <SolidColorBrush x:Key="Muted" Color="#52627B" />
-    <SolidColorBrush x:Key="Line" Color="#DCE3EE" />
-    <SolidColorBrush x:Key="Plum" Color="#325BD0" />
+    <SolidColorBrush x:Key="Ink" Color="#18272C" />
+    <SolidColorBrush x:Key="Muted" Color="#54636D" />
+    <SolidColorBrush x:Key="Line" Color="#D1DCDF" />
+    <SolidColorBrush x:Key="Plum" Color="#17634B" />
     <SolidColorBrush x:Key="AccentInk" Color="#FFFFFF" />
-    <SolidColorBrush x:Key="Tint" Color="#E7EEFF" />
-    <SolidColorBrush x:Key="Shelf" Color="#EFF2F7" />
-    <SolidColorBrush x:Key="ReviewSurface" Color="#F6F8FC" />
+    <SolidColorBrush x:Key="Tint" Color="#DBEFE6" />
+    <SolidColorBrush x:Key="Shelf" Color="#EEF3F4" />
+    <SolidColorBrush x:Key="ReviewSurface" Color="#F2F6F6" />
+    <SolidColorBrush x:Key="AssistantAvatar" Color="#E3EAF1" />
+    <SolidColorBrush x:Key="AssistantRule" Color="#E0E7E8" />
+    <SolidColorBrush x:Key="AssistantMenu" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="AssistantMenuHover" Color="#E8F0EF" />
     <SolidColorBrush x:Key="Warning" Color="#FFF2D7" />
+    <SolidColorBrush x:Key="WarningInk" Color="#79501C" />
     <SolidColorBrush x:Key="DiffAdded" Color="#E8F6EE" />
     <SolidColorBrush x:Key="DiffRemoved" Color="#FAECEF" />
     <SolidColorBrush x:Key="DiffAddedInk" Color="#17634B" />
@@ -32,7 +37,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Border x:Name="Plate" Background="{TemplateBinding Background}" CornerRadius="9"
+                    <Border x:Name="Plate" Background="{TemplateBinding Background}" CornerRadius="6"
                             BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
                             Padding="{TemplateBinding Padding}">
                         <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
