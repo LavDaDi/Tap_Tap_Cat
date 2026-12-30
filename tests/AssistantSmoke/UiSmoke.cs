@@ -174,6 +174,7 @@ internal static class UiSmoke
                     await CheckFileTransfersAsync(window, root, store);
                     await CheckFolderTransfersAsync(window, root, store);
                     await CheckQueueAsync(window, root, store, runner);
+                    CheckSemanticSearchWindow(window);
 
                     window.UpdateLayout();
                     SaveImage(window, (int)window.ActualWidth, (int)window.ActualHeight, "assistant-smoke-window.png");
@@ -312,6 +313,19 @@ internal static class UiSmoke
         }
         finally { runner.Changed -= RecordStart; }
         Console.WriteLine("PASS WPF queued tasks persist, run in order, can be removed and leave the draft intact");
+    }
+
+    private static void CheckSemanticSearchWindow(AssistantWindow window)
+    {
+        Click(window, "SemanticSearchButton");
+        var search = window.OwnedWindows.OfType<SemanticSearchWindow>().Single();
+        Click(window, "SemanticSearchButton");
+        if (!search.IsVisible || window.OwnedWindows.OfType<SemanticSearchWindow>().Count() != 1 ||
+            search.FindName("SearchButton") is not Button { IsEnabled: false })
+            throw new InvalidOperationException("The semantic search entry must open one window and require a search folder.");
+        search.Close();
+        window.Activate();
+        Console.WriteLine("PASS WPF semantic search opens from the assistant and requires an explicit folder");
     }
 
     private static void CheckCompletionNotifications(AssistantWindow window, AssistantStore store, PetSettings pet)

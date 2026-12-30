@@ -1,0 +1,45 @@
+<Window x:Class="TapTapCat.SemanticSearchWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="730" Height="615" MinWidth="420" MinHeight="360"
+        WindowStartupLocation="CenterOwner" Background="{DynamicResource Paper}" Foreground="{DynamicResource Ink}"
+        FontFamily="Segoe UI" FontSize="14">
+    <DockPanel Margin="22">
+        <StackPanel DockPanel.Dock="Top">
+            <TextBlock x:Name="Heading" Style="{StaticResource Heading}" Margin="0,0,0,14" />
+            <DockPanel Margin="0,0,0,10">
+                <Button x:Name="ChooseFolder" DockPanel.Dock="Right" Click="PickFolder" Margin="8,0,0,0" />
+                <TextBox x:Name="FolderField" IsReadOnly="True" VerticalContentAlignment="Center" />
+            </DockPanel>
+            <TextBlock x:Name="QueryLabel" Margin="0,0,0,5" FontWeight="SemiBold" />
+            <TextBox x:Name="Query" MaxLength="1000" Padding="9,7" AutomationProperties.LabeledBy="{Binding ElementName=QueryLabel}"
+                     KeyDown="OnQueryKeyDown" />
+            <WrapPanel Margin="0,10,0,0">
+                <Button x:Name="SearchButton" Click="Start" Style="{StaticResource Primary}" Margin="0,0,8,4" />
+                <Button x:Name="CancelButton" Click="Stop" Visibility="Collapsed" Margin="0,0,0,4" />
+            </WrapPanel>
+            <TextBlock x:Name="Status" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,8,0,12"
+                       AutomationProperties.LiveSetting="Polite" />
+        </StackPanel>
+        <ListBox x:Name="Results" Background="Transparent" BorderThickness="0" Padding="0"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.IsVirtualizing="True">
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <StackPanel Margin="0,6">
+                        <DockPanel LastChildFill="True">
+                            <Button DockPanel.Dock="Right" Click="OpenHit" Margin="8,0,0,0" Content="{Binding OpenLabel}" />
+                            <StackPanel>
+                                <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{Binding RelativePath}" ToolTip="{Binding FilePath}" FontSize="12"
+                                           Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </DockPanel>
+                        <TextBlock Text="{Binding Location}" FontSize="12" Foreground="{DynamicResource Plum}" Margin="0,8,0,4" />
+                        <TextBox Text="{Binding Quote, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" Padding="0"
+                                 BorderThickness="0" Background="Transparent" />
+                    </StackPanel>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+    </DockPanel>
+</Window>

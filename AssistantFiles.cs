@@ -65,7 +65,7 @@ internal static class AssistantFiles
         return $"{file.Name} — часть {part} из {parts}\n{text.Substring(start, Math.Min(length, text.Length - start))}";
     }
 
-    private static string ReadWord(string path)
+    internal static string ReadWord(string path)
     {
         using var archive = ZipFile.OpenRead(path);
         var entry = archive.GetEntry("word/document.xml") ?? throw new InvalidDataException("В DOCX отсутствует основной текст.");

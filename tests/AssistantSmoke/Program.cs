@@ -146,6 +146,7 @@ try
         Check(job.Status == JobStatus.Done && mailApi.Writes == 3 && job.Links.Count == 1,
             "calendar creates precisely one event and returns its link after approval");
     }
+    await SemanticSearchSmoke.RunAsync(root);
     if (args.Contains("--ui", StringComparer.Ordinal))
         UiSmoke.Run(Path.Combine(root, "ui"));
     if (args.Contains("--speech", StringComparer.Ordinal))

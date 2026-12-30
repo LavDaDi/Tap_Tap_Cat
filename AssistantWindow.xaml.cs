@@ -89,6 +89,7 @@ public partial class AssistantWindow : Window
         NewLabel.Text = L("Новое поручение", "New task");
         System.Windows.Automation.AutomationProperties.SetName(NewButton, NewLabel.Text);
         RemindersButton.Content = L("Напоминания", "Reminders");
+        SemanticSearchButton.Content = L("Поиск по смыслу", "Semantic search");
         RecentTasksLabel.Text = L("Недавние", "Recent");
         DeleteChatButton.Content = L("Удалить чат", "Delete chat");
         BackButton.Content = L("Назад", "Back");
