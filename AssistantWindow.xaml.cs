@@ -36,6 +36,9 @@ public partial class AssistantWindow : Window
     private readonly ObservableCollection<ChatLine> transcriptLines = [];
     private AssistantJob? transcriptJob;
     private double historyWidth;
+    private bool historyHidden;
+    private bool reviewHidden;
+    private double panelDragStartWidth;
     private double reviewWidth;
     private string petName;
     private PetSettings petAppearance = new();
@@ -72,8 +75,11 @@ public partial class AssistantWindow : Window
         darkTheme = store.ReadSetting("darkTheme", true);
         historyWidth = ReadPanelWidth("historyWidth", 232);
         reviewWidth = ReadPanelWidth("reviewWidth", 312);
+        historyHidden = store.ReadSetting("historyHidden", false);
+        reviewHidden = store.ReadSetting("reviewHidden", false);
         DesktopTheme.Apply(darkTheme);
         InitializeComponent();
+        TranscriptScroll.SizeChanged += (_, _) => SizeNewChat();
         Width = Math.Min(Width, SystemParameters.WorkArea.Width);
         Height = Math.Min(Height, SystemParameters.WorkArea.Height);
         SourceInitialized += (_, _) => DesktopTheme.ApplyCaption(this, darkTheme);
@@ -87,6 +93,7 @@ public partial class AssistantWindow : Window
         Title = $"{petName} · Tap Tap Cat";
         HistoryTitle.Text = L("Поручения", "Tasks");
         NewLabel.Text = L("Новое поручение", "New task");
+        LabelIcon(QuickNewButton, NewLabel.Text);
         System.Windows.Automation.AutomationProperties.SetName(NewButton, NewLabel.Text);
         RemindersButton.Content = L("Напоминания", "Reminders");
         SemanticSearchButton.Content = L("Поиск по смыслу", "Semantic search");
@@ -218,7 +225,7 @@ public partial class AssistantWindow : Window
         ResizeMode = compact ? ResizeMode.NoResize : ResizeMode.CanResize;
         ChatPane.Margin = compact ? new Thickness(16, 13, 16, 14) : new Thickness(24, 19, 24, 14);
         ChatTitle.FontSize = compact ? 19 : 27;
-        HistoryPane.Visibility = SettingsLabel.Visibility = ModelPill.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        SettingsLabel.Visibility = ModelPill.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         ExpandButton.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
         Refresh();
     }
@@ -331,6 +338,8 @@ public partial class AssistantWindow : Window
         RefreshPetReminder();
         StatusBadge.Visibility = ChatHeaderRule.Visibility = selected is null ? Visibility.Collapsed : Visibility.Visible;
         EmptyChat.Visibility = selected is null ? Visibility.Visible : Visibility.Collapsed;
+        if (selected is null)
+            NewChatGraph.UpdateGraph(history.Count, darkTheme);
         State.Text = selected?.Status == JobStatus.Working && workStage is not null ? workStage : selected?.StatusLabel ?? "";
         TaskDetails.Header = L("Общие детали чата", "Chat-wide details");
         TaskSteps.ItemsSource = null;
@@ -843,6 +852,7 @@ public partial class AssistantWindow : Window
         DesktopTheme.ApplyCaption(this, darkTheme);
         store.WriteSetting("darkTheme", darkTheme);
         RefreshThemeButton();
+        NewChatGraph.UpdateGraph(history.Count, darkTheme);
     }
 
     private void PlaceReview()
@@ -854,19 +864,28 @@ public partial class AssistantWindow : Window
         double width = double.IsFinite(ActualWidth) && ActualWidth > 0 ? ActualWidth : Width;
         bool wide = !IsCompact && width >= 1010;
         bool showTransfer = wide && CurrentTransfer is not null;
-        bool side = wide && (showEdits || showTransfer);
+        bool showHistory = !IsCompact && !historyHidden;
+        bool showReview = (IsCompact || !reviewHidden) && (showEdits || showTransfer);
+        bool side = wide && showReview;
         TransferDetailsPane.Visibility = showTransfer ? Visibility.Visible : Visibility.Collapsed;
         EditReviewLayout.Visibility = showTransfer ? Visibility.Collapsed : Visibility.Visible;
-        HistoryDivider.Visibility = IsCompact ? Visibility.Collapsed : Visibility.Visible;
+        HistoryPane.Visibility = HistoryDivider.Visibility = showHistory ? Visibility.Visible : Visibility.Collapsed;
+        ToggleHistoryButton.Visibility = IsCompact ? Visibility.Collapsed : Visibility.Visible;
+        QuickNewButton.Visibility = !IsCompact && historyHidden ? Visibility.Visible : Visibility.Collapsed;
+        ToggleReviewButton.Visibility = !IsCompact && (showEdits || showTransfer) ? Visibility.Visible : Visibility.Collapsed;
+        HistoryChevron.ScaleX = historyHidden ? 1 : -1;
+        ReviewChevron.ScaleX = reviewHidden ? -1 : 1;
+        LabelIcon(ToggleHistoryButton, historyHidden ? L("Показать поручения", "Show tasks") : L("Скрыть поручения", "Hide tasks"));
+        LabelIcon(ToggleReviewButton, reviewHidden ? L("Показать детали", "Show details") : L("Скрыть детали", "Hide details"));
         ReviewDivider.Visibility = side ? Visibility.Visible : Visibility.Collapsed;
         Prompt.MaxHeight = Math.Clamp(ActualHeight * 0.27, 110, 250);
         double available = width - minimumChat - 16 - (side ? 16 : 8);
-        double history = IsCompact ? 0 : Math.Clamp(historyWidth, minimumHistory,
+        double history = !showHistory ? 0 : Math.Clamp(historyWidth, minimumHistory,
             Math.Max(minimumHistory, available - (side ? minimumReview : 0)));
         double review = side ? Math.Clamp(reviewWidth, minimumReview, Math.Max(minimumReview, available - history)) : 0;
         ChatColumn.MinWidth = IsCompact ? 0 : minimumChat;
-        HistoryColumn.MinWidth = IsCompact ? 0 : minimumHistory;
-        HistoryColumn.MaxWidth = IsCompact ? 0 : Math.Max(minimumHistory, available - review);
+        HistoryColumn.MinWidth = showHistory ? minimumHistory : 0;
+        HistoryColumn.MaxWidth = showHistory ? Math.Max(minimumHistory, available - review) : 0;
         HistoryColumn.Width = new GridLength(history);
         ReviewColumn.MinWidth = side ? minimumReview : 0;
         ReviewColumn.MaxWidth = side ? Math.Max(minimumReview, available - history) : 0;
@@ -878,8 +897,29 @@ public partial class AssistantWindow : Window
             other.Content = null;
             target.Content = ReviewPane;
         }
-        ReviewPane.Visibility = showEdits || showTransfer ? Visibility.Visible : Visibility.Collapsed;
+        ReviewPane.Visibility = showReview ? Visibility.Visible : Visibility.Collapsed;
         ReviewScroll.MaxHeight = side ? double.PositiveInfinity : 360;
+    }
+
+    private void SizeNewChat()
+    {
+        double height = TranscriptScroll.ActualHeight;
+        EmptyChat.MinHeight = Math.Max(0, height - 2);
+        NewChatGraph.Height = Math.Clamp(height * 0.71, 72, 410);
+    }
+
+    private void ToggleHistory(object sender, RoutedEventArgs e)
+    {
+        historyHidden = !historyHidden;
+        store.WriteSetting("historyHidden", historyHidden);
+        PlaceReview();
+    }
+
+    private void ToggleReview(object sender, RoutedEventArgs e)
+    {
+        reviewHidden = !reviewHidden;
+        store.WriteSetting("reviewHidden", reviewHidden);
+        PlaceReview();
     }
 
     private double ReadPanelWidth(string setting, double fallback)
@@ -888,10 +928,30 @@ public partial class AssistantWindow : Window
         return double.IsFinite(width) && width > 0 ? width : fallback;
     }
 
-    private void SavePanelSize(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
+    private void BeginPanelDrag(object sender, System.Windows.Controls.Primitives.DragStartedEventArgs e)
     {
-        if (!e.Canceled)
-            SavePanelSize(sender);
+        panelDragStartWidth = (sender == HistoryDivider ? HistoryColumn : ReviewColumn).ActualWidth;
+    }
+
+    private void FinishPanelDrag(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
+    {
+        if (e.Canceled || sender is not GridSplitter divider)
+            return;
+
+        bool history = divider == HistoryDivider;
+        var column = history ? HistoryColumn : ReviewColumn;
+        double delta = e.HorizontalChange / System.Windows.Media.VisualTreeHelper.GetDpi(divider).DpiScaleX;
+        double requestedWidth = panelDragStartWidth + (history ? delta : -delta);
+        const double collapseOvershoot = 28;
+        if (panelDragStartWidth > 0 && requestedWidth <= column.MinWidth - collapseOvershoot)
+        {
+            if (history)
+                ToggleHistory(divider, e);
+            else
+                ToggleReview(divider, e);
+            return;
+        }
+        SavePanelSize(divider);
     }
 
     private void SavePanelSizeKey(object sender, KeyEventArgs e)

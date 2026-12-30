@@ -46,6 +46,9 @@ internal static class UiSmoke
                     window.SetPetAppearance(pet);
                     window.PresentCompact(_ => { });
                     window.UpdateLayout();
+                    var constellation = (ChatConstellation)window.FindName("NewChatGraph");
+                    if (!constellation.IsVisible || constellation.ChatCount != 0)
+                        throw new InvalidOperationException("The new chat must begin with the constellation seed.");
                     if (!window.IsCompact || !window.IsVisible || !((Button)window.FindName("SetupButton")).IsVisible ||
                         ((TextBlock)window.FindName("PetHeading")).Text != pet.DisplayName ||
                         ((CatSprite)window.FindName("PetAvatar")).FindName("KroshModel") is not FrameworkElement { IsVisible: true })
@@ -91,6 +94,8 @@ internal static class UiSmoke
                     Click(window, "KeepRemindersButton");
                     if (store.LoadJobs().Count != 0 || store.ActiveReminders() is not [{ JobId: null }])
                         throw new InvalidOperationException("The keep-reminders button did not detach the reminder.");
+                    if (!constellation.IsVisible || constellation.ChatCount != 0)
+                        throw new InvalidOperationException("Deleting the chat must remove its node from the constellation.");
 
                     var reminders = new RemindersWindow(store, pet) { Owner = window };
                     reminders.Loaded += (_, _) =>
@@ -237,6 +242,42 @@ internal static class UiSmoke
         if (history.ActualWidth != widerHistory || review.ActualWidth != widerReview)
             throw new InvalidOperationException("The preferred widths must return when the window is widened.");
 
+        void DragSplitter(string name, double change, bool cancelled = false)
+        {
+            var splitter = (GridSplitter)window.FindName(name);
+            splitter.RaiseEvent(new System.Windows.Controls.Primitives.DragStartedEventArgs(0, 0)
+                { RoutedEvent = System.Windows.Controls.Primitives.Thumb.DragStartedEvent });
+            splitter.RaiseEvent(new System.Windows.Controls.Primitives.DragDeltaEventArgs(change, 0)
+                { RoutedEvent = System.Windows.Controls.Primitives.Thumb.DragDeltaEvent });
+            double dpi = VisualTreeHelper.GetDpi(splitter).DpiScaleX;
+            splitter.RaiseEvent(new System.Windows.Controls.Primitives.DragCompletedEventArgs(change * dpi, 0, cancelled)
+                { RoutedEvent = System.Windows.Controls.Primitives.Thumb.DragCompletedEvent });
+            window.UpdateLayout();
+        }
+
+        DragSplitter("HistoryDivider", history.MinWidth - widerHistory - 3);
+        DragSplitter("ReviewDivider", widerReview - review.MinWidth + 3);
+        if (Math.Abs(history.ActualWidth - history.MinWidth) > 1 || Math.Abs(review.ActualWidth - review.MinWidth) > 1)
+            throw new InvalidOperationException("Reaching the minimum width must keep both panels open.");
+        double restoredHistory = history.ActualWidth, restoredReview = review.ActualWidth;
+        DragSplitter("HistoryDivider", -widerHistory, cancelled: true);
+        if (history.ActualWidth == 0)
+            throw new InvalidOperationException("A cancelled drag must leave the panel open.");
+
+        DragSplitter("HistoryDivider", -widerHistory);
+        DragSplitter("ReviewDivider", widerReview);
+        window.UpdateLayout();
+        if (history.ActualWidth != 0 || review.ActualWidth != 0 ||
+            !store.ReadSetting("historyHidden", false) || !store.ReadSetting("reviewHidden", false) ||
+            window.FindName("QuickNewButton") is not Button { IsVisible: true } ||
+            window.FindName("ReviewPane") is not FrameworkElement { IsVisible: false })
+            throw new InvalidOperationException("Both side panels must collapse and leave a new-chat action available.");
+        Click(window, "ToggleHistoryButton");
+        Click(window, "ToggleReviewButton");
+        window.UpdateLayout();
+        if (history.ActualWidth != restoredHistory || review.ActualWidth != restoredReview)
+            throw new InvalidOperationException("Reopening both panels must restore their widths.");
+
         double initialPrompt = prompt.ActualHeight;
         prompt.Text = string.Join("\n", Enumerable.Repeat("Draft line", 9));
         window.UpdateLayout();
@@ -258,7 +299,15 @@ internal static class UiSmoke
             throw new InvalidOperationException("A new reply must keep the reading position above the bottom.");
         job.Turns.RemoveRange(originalTurns, job.Turns.Count - originalTurns);
         window.SetPetName("Снежок");
-        Console.WriteLine("PASS WPF remembered panel widths, growing composer and stable transcript scroll");
+        Click(window, "NewButton");
+        window.UpdateLayout();
+        if (window.FindName("NewChatGraph") is not ChatConstellation { IsVisible: true } graph ||
+            graph.ChatCount != jobs.Items.Count || graph.ChatCount == 0)
+            throw new InvalidOperationException("The new-chat constellation must include the saved chats.");
+        await Task.Delay(900);
+        SaveImage(window, (int)window.ActualWidth, (int)window.ActualHeight, "new-chat-constellation.png");
+        jobs.SelectedItem = job;
+        Console.WriteLine("PASS WPF constellation, collapsible panels, growing composer and stable transcript scroll");
     }
 
     private static async Task CheckQueueAsync(AssistantWindow window, string root, AssistantStore store, AssistantRunner runner)

@@ -67,6 +67,31 @@
                 </Trigger>
             </Style.Triggers>
         </Style>
+        <Style x:Key="PanelEdgeButton" TargetType="Button">
+            <Setter Property="Width" Value="22" />
+            <Setter Property="Height" Value="38" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Edge" Background="{TemplateBinding Background}" CornerRadius="5"
+                                BorderThickness="1" BorderBrush="Transparent">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Edge" Property="Background" Value="{DynamicResource Surface}" />
+                                <Setter Property="Foreground" Value="{DynamicResource Ink}" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Edge" Property="BorderBrush" Value="{DynamicResource Plum}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="PanelDivider" TargetType="GridSplitter">
             <Setter Property="Width" Value="8" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
@@ -374,7 +399,7 @@
         </DockPanel>
         </Border>
         <GridSplitter x:Name="HistoryDivider" Grid.Row="1" Grid.Column="1" Style="{StaticResource PanelDivider}"
-                      DragCompleted="SavePanelSize" KeyUp="SavePanelSizeKey" />
+                      DragStarted="BeginPanelDrag" DragCompleted="FinishPanelDrag" KeyUp="SavePanelSizeKey" />
         <DockPanel x:Name="ChatPane" Grid.Row="1" Grid.Column="2" Margin="24,19,24,14">
             <StackPanel DockPanel.Dock="Top">
                 <TextBlock x:Name="ChatTitle" Style="{StaticResource Heading}" FontSize="27" TextTrimming="CharacterEllipsis" Margin="0,0,0,8"
@@ -474,11 +499,13 @@
             </StackPanel>
             <ScrollViewer x:Name="TranscriptScroll" VerticalScrollBarVisibility="Auto">
                 <StackPanel>
-                    <Border x:Name="EmptyChat" Background="Transparent" Padding="0,12"
-                            Margin="0,6,6,8">
-                        <StackPanel>
-                            <TextBlock x:Name="EmptyHeading" Style="{StaticResource Heading}" Margin="0,0,0,12" />
-                            <Button x:Name="TimerExample" Click="UseTimerExample" HorizontalAlignment="Left" />
+                    <Border x:Name="EmptyChat" Background="Transparent" Padding="0,8">
+                        <StackPanel VerticalAlignment="Center">
+                            <local:ChatConstellation x:Name="NewChatGraph" Height="250" IsHitTestVisible="False"
+                                                     Focusable="False" />
+                            <TextBlock x:Name="EmptyHeading" Style="{StaticResource Heading}" TextAlignment="Center"
+                                       TextWrapping="Wrap" Margin="0,0,0,12" />
+                            <Button x:Name="TimerExample" Click="UseTimerExample" HorizontalAlignment="Center" />
                         </StackPanel>
                     </Border>
                     <Expander x:Name="TaskDetails" Style="{StaticResource TaskLog}" Visibility="Collapsed" Margin="0,0,6,8">
@@ -612,8 +639,31 @@
                 </StackPanel>
             </ScrollViewer>
         </DockPanel>
+        <StackPanel Grid.Row="1" Grid.Column="2" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="0,15,0,0">
+            <Button x:Name="ToggleHistoryButton" Click="ToggleHistory" Style="{StaticResource PanelEdgeButton}">
+                <Path Width="6" Height="11" Stretch="Uniform" Data="M 1,1 L 6,6 L 1,11"
+                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                      StrokeThickness="1.5" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                      RenderTransformOrigin="0.5,0.5">
+                    <Path.RenderTransform><ScaleTransform x:Name="HistoryChevron" /></Path.RenderTransform>
+                </Path>
+            </Button>
+            <Button x:Name="QuickNewButton" Click="NewJob" Style="{StaticResource PanelEdgeButton}" Height="29" Visibility="Collapsed">
+                <Path Width="10" Height="10" Stretch="Uniform" Data="M 1,6 H 11 M 6,1 V 11"
+                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5" />
+            </Button>
+        </StackPanel>
+        <Button x:Name="ToggleReviewButton" Grid.Row="1" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Top"
+                Margin="0,15,0,0" Click="ToggleReview" Style="{StaticResource PanelEdgeButton}" Visibility="Collapsed">
+            <Path Width="6" Height="11" Stretch="Uniform" Data="M 1,1 L 6,6 L 1,11"
+                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                  StrokeThickness="1.5" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                  RenderTransformOrigin="0.5,0.5">
+                <Path.RenderTransform><ScaleTransform x:Name="ReviewChevron" /></Path.RenderTransform>
+            </Path>
+        </Button>
         <GridSplitter x:Name="ReviewDivider" Grid.Row="1" Grid.Column="3" Style="{StaticResource PanelDivider}"
-                      DragCompleted="SavePanelSize" KeyUp="SavePanelSizeKey" Visibility="Collapsed" />
+                      DragStarted="BeginPanelDrag" DragCompleted="FinishPanelDrag" KeyUp="SavePanelSizeKey" Visibility="Collapsed" />
         <ContentControl x:Name="SideReview" Grid.Row="1" Grid.Column="4" HorizontalContentAlignment="Stretch"
                         VerticalContentAlignment="Stretch">
             <Border x:Name="ReviewPane" Background="{DynamicResource ReviewSurface}" Visibility="Collapsed"
