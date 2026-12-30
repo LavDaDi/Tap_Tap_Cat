@@ -45,7 +45,11 @@ public partial class AssistantWindow
         Prompt.Clear();
         VoiceState.Text = "";
 
-        await RunAsync(async cancellation =>
+        await RunFileTransferAsync(job, options);
+    }
+
+    private Task RunFileTransferAsync(AssistantJob job, ModelOptions options) =>
+        RunAsync(async cancellation =>
         {
             job.Status = JobStatus.Working;
             runner.Record(job);
@@ -57,8 +61,7 @@ public partial class AssistantWindow
             }
             catch (Exception error) { SetProjectFailure(job, error); }
             finally { runner.Record(job); }
-        });
-    }
+        }, job);
 
     private async Task ProcessFileTransferAsync(AssistantJob job, ModelOptions options, CancellationToken cancellation)
     {

@@ -93,6 +93,7 @@ public partial class AssistantWindow : Window
         DeleteChatButton.Content = L("Удалить чат", "Delete chat");
         BackButton.Content = L("Назад", "Back");
         InitializeAssistantLayout();
+        CancelQueuedButton.Content = L("Убрать из очереди", "Remove from queue");
         EmptyHeading.Text = L("Чем помочь?", "How can I help?");
         TimerExample.Content = L("Поставь таймер на 30 минут", "Set a timer for 30 minutes");
         ConnectModelButton.Content = L("Настроить модель", "Set up a model");
@@ -124,6 +125,7 @@ public partial class AssistantWindow : Window
         }
         Jobs.ItemsSource = history;
         InitializeCompletionNotifications();
+        Activated += (_, _) => ScheduleQueue();
         runner.Changed += OnJobChanged;
         Closing += (_, args) =>
         {
@@ -148,6 +150,7 @@ public partial class AssistantWindow : Window
         SetVoiceState(models.IsPaused ? L("Помощник на паузе. Таймеры и напоминания доступны.",
             "The assistant is paused. Timers and reminders are available.") : "");
         Refresh();
+        ScheduleQueue();
     }
 
     internal void Present()
@@ -203,6 +206,7 @@ public partial class AssistantWindow : Window
         }
         Activate();
         Prompt.Focus();
+        ScheduleQueue();
     }
 
     private void SetCompact(bool compact)
@@ -374,10 +378,14 @@ public partial class AssistantWindow : Window
         SendButton.Visibility = workingInThisChat ? Visibility.Collapsed : Visibility.Visible;
         ClearButton.Visibility = attachments.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         AttachmentNames.Visibility = ClearButton.Visibility;
-        AttachButton.IsEnabled = !busy;
-        SendButton.IsEnabled = !busy && selected?.Status != JobStatus.Uncertain;
+        bool draftAvailable = selected is null;
+        LabelIcon(SendButton, draftAvailable && (busy || history.Any(job => job.Status == JobStatus.Queued))
+            ? L("Добавить в очередь", "Add to queue") : L("Отправить", "Send"));
+        AttachButton.IsEnabled = (!busy || draftAvailable) && selected?.Status != JobStatus.Queued;
+        SendButton.IsEnabled = (!busy || draftAvailable) && selected?.Status is not (JobStatus.Uncertain or JobStatus.Queued);
         SetupButton.IsEnabled = !busy;
-        RefreshEditableFile(busy, options);
+        RefreshEditableFile((busy && !draftAvailable) || selected?.Status == JobStatus.Queued, options);
+        RefreshQueue();
         RefreshStatusBadge(busy);
         CatAccessPicker.IsEnabled = !busy;
         bool reviewingProjectCommand = projectCommandReview is { } review && review.Job == selected && shownApproval == review.Call;
@@ -557,7 +565,7 @@ public partial class AssistantWindow : Window
     }
     internal void AddFiles(IEnumerable<string> files)
     {
-        if (active is not null)
+        if (selected is not null && active is not null || selected?.Status == JobStatus.Queued)
             return;
         foreach (string file in files.Where(AssistantFiles.Supports))
             if (!attachments.Contains(file, StringComparer.OrdinalIgnoreCase) && attachments.Count < 8)
@@ -574,7 +582,7 @@ public partial class AssistantWindow : Window
 
     private async void Send(object sender, RoutedEventArgs e)
     {
-        if (active is not null)
+        if (active is not null && selected is not null)
             return;
         Prompt.Focus();
         await SubmitAsync();
@@ -603,7 +611,14 @@ public partial class AssistantWindow : Window
             await SaveProjectClarificationAsync(jobToClarify, checkpoint, text);
             return;
         }
-        if (active is not null || text.Length == 0 || selected?.Status == JobStatus.Uncertain)
+        if (text.Length == 0 || selected?.Status is JobStatus.Uncertain or JobStatus.Queued)
+            return;
+        if (selected is null && (active is not null || history.Any(job => job.Status == JobStatus.Queued)))
+        {
+            QueueNewJob(text);
+            return;
+        }
+        if (active is not null)
             return;
         var options = Options;
         var job = selected ?? new AssistantJob { Title = text[..Math.Min(text.Length, 90)] };
@@ -725,6 +740,12 @@ public partial class AssistantWindow : Window
 
     private void StopByRequest(string text)
     {
+        if (selected is { Status: JobStatus.Queued })
+        {
+            Prompt.Clear();
+            CancelQueued(this, new RoutedEventArgs());
+            return;
+        }
         if (active is not null && selected is { } running && running == activeJob)
         {
             Prompt.Clear();
@@ -767,13 +788,13 @@ public partial class AssistantWindow : Window
         RequestPause();
     }
 
-    private async Task RunAsync(Func<CancellationToken, Task> work)
+    private async Task RunAsync(Func<CancellationToken, Task> work, AssistantJob? job = null)
     {
         if (active is not null)
             return;
         using var cancellation = new CancellationTokenSource();
         active = cancellation;
-        activeJob = selected;
+        activeJob = job ?? selected;
         Refresh();
         try { await work(cancellation.Token); }
         catch (Exception error) { VoiceState.Text = error.Message; }
@@ -789,6 +810,7 @@ public partial class AssistantWindow : Window
             if (request is not null && stoppedJob is not null)
                 FinishStopRequest(stoppedJob, request);
             Refresh();
+            ScheduleQueue();
         }
     }
 

@@ -79,7 +79,7 @@ public partial class AssistantWindow
 
     private void ChooseProject(object sender, RoutedEventArgs e)
     {
-        if (active is not null || Options.Kind == ModelKind.None)
+        if (selected is not null && active is not null || selected?.Status == JobStatus.Queued || Options.Kind == ModelKind.None)
             return;
         var picker = new OpenFolderDialog { Title = L("Выбрать папку проекта", "Choose project folder") };
         if (picker.ShowDialog(this) != true)

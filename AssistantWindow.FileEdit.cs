@@ -138,7 +138,8 @@ public partial class AssistantWindow
 
     internal void SetEditableFile(string? path, bool project = false)
     {
-        if (active is not null || (EditablePath == path && EditProject == project))
+        if (selected is not null && active is not null || selected?.Status == JobStatus.Queued ||
+            (EditablePath == path && EditProject == project))
             return;
         if (selected is { } job)
         {
@@ -164,7 +165,7 @@ public partial class AssistantWindow
 
     private void FilePreferencesChanged(object sender, RoutedEventArgs e)
     {
-        if (active is not null || EditablePath is null)
+        if (selected is not null && active is not null || selected?.Status == JobStatus.Queued || EditablePath is null)
             return;
         var preferences = new FileEditPreferences(AutoApplyFileEdits.IsChecked == true, CreateFileBackup.IsChecked == true);
         if (selected is { } job)
@@ -252,13 +253,20 @@ public partial class AssistantWindow
         job.ProjectCheckpoint = null;
         deletionTarget = null;
         job.EditablePath = path;
-        var context = job.Turns.Where(turn => (turn.Role is "user" or "assistant") && !string.IsNullOrWhiteSpace(turn.Text))
-            .TakeLast(8).Select(turn => new { turn.Role, text = turn.Text[..Math.Min(1200, turn.Text.Length)] }).ToArray();
         job.Turns.Add(new("user", request));
         SelectNewJob(job);
         Prompt.Clear();
         VoiceState.Text = "";
-        await RunAsync(async cancellation =>
+        await RunFileRequestAsync(job, options, path, request);
+    }
+
+    private Task RunFileRequestAsync(AssistantJob job, ModelOptions options, string path, string request)
+    {
+        bool moveToDesktop = job.EditProject && IsDesktopMoveRequest(request);
+        var context = job.Turns.Take(job.Turns.Count - 1)
+            .Where(turn => (turn.Role is "user" or "assistant") && !string.IsNullOrWhiteSpace(turn.Text))
+            .TakeLast(8).Select(turn => new { turn.Role, text = turn.Text[..Math.Min(1200, turn.Text.Length)] }).ToArray();
+        return RunAsync(async cancellation =>
         {
             job.Status = JobStatus.Working;
             runner.Record(job);
@@ -333,7 +341,7 @@ public partial class AssistantWindow
                 SetProjectFailure(job, error);
             }
             finally { runner.Record(job); }
-        });
+        }, job);
     }
 
     private async Task<ChatTurn> GetFileReplyAsync(AssistantJob job, ModelOptions options, string input, CancellationToken cancellation)

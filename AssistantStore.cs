@@ -10,7 +10,7 @@ using Microsoft.Data.Sqlite;
 
 namespace TapTapCat;
 
-internal enum JobStatus { Working, Waiting, Approval, Done, Stopped, Failed, Uncertain, Paused, Cancelled }
+internal enum JobStatus { Working, Waiting, Approval, Done, Stopped, Failed, Uncertain, Paused, Cancelled, Queued }
 internal enum ModelKind { None, Ollama, OpenAI, Gemini }
 internal sealed record ModelOptions(ModelKind Kind = ModelKind.None, string Model = "", string Key = "");
 internal sealed record JobFile(string Name, string Path);

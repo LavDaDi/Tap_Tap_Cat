@@ -37,6 +37,7 @@ public partial class AssistantWindow
     internal static string DescribeJobStatus(JobStatus status) => status switch
     {
         JobStatus.Working => L("В работе…", "Working…"),
+        JobStatus.Queued => L("В очереди", "Queued"),
         JobStatus.Waiting => L("Ждёт ответа", "Waiting for input"),
         JobStatus.Approval => L("Ожидает подтверждения", "Awaiting confirmation"),
         JobStatus.Done => L("Готово", "Done"),

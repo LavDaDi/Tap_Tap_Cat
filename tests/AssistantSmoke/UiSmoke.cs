@@ -173,6 +173,7 @@ internal static class UiSmoke
                     await CheckChatLayoutAsync(window, store);
                     await CheckFileTransfersAsync(window, root, store);
                     await CheckFolderTransfersAsync(window, root, store);
+                    await CheckQueueAsync(window, root, store, runner);
 
                     window.UpdateLayout();
                     SaveImage(window, (int)window.ActualWidth, (int)window.ActualHeight, "assistant-smoke-window.png");
@@ -257,6 +258,60 @@ internal static class UiSmoke
         job.Turns.RemoveRange(originalTurns, job.Turns.Count - originalTurns);
         window.SetPetName("Снежок");
         Console.WriteLine("PASS WPF remembered panel widths, growing composer and stable transcript scroll");
+    }
+
+    private static async Task CheckQueueAsync(AssistantWindow window, string root, AssistantStore store, AssistantRunner runner)
+    {
+        string source = Directory.CreateDirectory(Path.Combine(root, "queue-source")).FullName;
+        string dest = Directory.CreateDirectory(Path.Combine(root, "queue-target")).FullName;
+        File.WriteAllText(Path.Combine(source, "report.txt"), "queue");
+        var prompt = (TextBox)window.FindName("Prompt");
+        var jobs = (ListBox)window.FindName("Jobs");
+        var approval = (FrameworkElement)window.FindName("ApprovalPanel");
+        Click(window, "NewButton");
+        prompt.Text = $"Copy file report.txt from \"{source}\" to \"{dest}\"";
+        Click(window, "SendButton");
+        await WaitForProjectAsync(() => approval.IsVisible);
+        var first = (AssistantJob)jobs.SelectedItem;
+
+        AssistantJob Enqueue(string request)
+        {
+            Click(window, "NewButton");
+            prompt.Text = request;
+            Click(window, "SendButton");
+            if (jobs.SelectedItem is not AssistantJob { Status: JobStatus.Queued } queued ||
+                store.LoadJobs().Single(job => job.Id == queued.Id).Status != JobStatus.Queued)
+                throw new InvalidOperationException("The queued task must be visible and saved before execution.");
+            return queued;
+        }
+
+        var second = Enqueue("напомни через 28 минут первый в очереди");
+        var third = Enqueue("напомни через 28 минут второй в очереди");
+        var removed = Enqueue("напомни через 28 минут отменённый в очереди");
+        Click(window, "CancelQueuedButton");
+        if (removed.Status != JobStatus.Cancelled)
+            throw new InvalidOperationException("Removing a queued task must cancel it before it runs.");
+
+        var order = new System.Collections.Generic.List<string>();
+        void RecordStart(AssistantJob job)
+        {
+            if (job.Status == JobStatus.Working && (job == second || job == third || job == removed))
+                order.Add(job.Id);
+        }
+        runner.Changed += RecordStart;
+        try
+        {
+            jobs.SelectedItem = first;
+            Click(window, "ApproveButton");
+            Click(window, "NewButton");
+            prompt.Text = "несохранённый черновик";
+            await WaitForProjectAsync(() => third.Status == JobStatus.Done);
+            if (!order.SequenceEqual(new[] { second.Id, third.Id }) || first.Status != JobStatus.Done ||
+                prompt.Text != "несохранённый черновик" || jobs.SelectedItem is not null)
+                throw new InvalidOperationException("The queue must run in order without changing the open draft.");
+        }
+        finally { runner.Changed -= RecordStart; }
+        Console.WriteLine("PASS WPF queued tasks persist, run in order, can be removed and leave the draft intact");
     }
 
     private static void CheckCompletionNotifications(AssistantWindow window, AssistantStore store, PetSettings pet)
