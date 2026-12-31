@@ -26,6 +26,9 @@ internal sealed record AssistantProjectCommand(string Root, string Text, string?
     private static readonly Regex ExplicitCommand = new(
         @"^(?:пожалуйста,?\s+|please\s+)?(?:выполни|запусти|введи|run|execute)(?:\s+(?:команду|the command))?\s*[: ]\s*(?<command>.+)$", IgnoreCase);
     private static readonly Regex NextStep = new(@"(?:,\s*|\s+)(?:затем|а затем|потом|then)\s+", IgnoreCase);
+    private static readonly Regex RiskyGitChange = new(
+        @"\bgit(?:\.exe)?\b[^\r\n;|&]*?\s(?:clean|checkout|restore)\b|\bgit(?:\.exe)?\b[^\r\n;|&]*?\sreset\b[^\r\n;|&]*?\s--hard\b",
+        IgnoreCase);
 
     internal string Review => $"{L("Запустить в папке", "Run in folder")}\n{Root}\n\n{Text}";
 
@@ -40,7 +43,7 @@ internal sealed record AssistantProjectCommand(string Root, string Text, string?
     {
         if (UserRequestsConfirmation(request))
             return true;
-        if (access == CatAccess.Dangerous)
+        if (access == CatAccess.Dangerous && !RiskyGitChange.IsMatch(Text))
             return false;
 
         string instruction = request.Trim();

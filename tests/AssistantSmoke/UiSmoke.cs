@@ -176,8 +176,21 @@ internal static class UiSmoke
                     Console.WriteLine("PASS WPF pause at a command boundary and reopen without rerunning the command");
                     CheckMarkdown();
                     await CheckChatLayoutAsync(window, store);
+                    ((ComboBox)window.FindName("CatAccessPicker")).SelectedIndex = 0;
                     await CheckFileTransfersAsync(window, root, store);
                     await CheckFolderTransfersAsync(window, root, store);
+                    await CheckLocalTransferAsync(window, root, store);
+                    string flexibleId = await CheckFlexibleActionsAsync(window, root, store);
+                    window.Exit();
+                    var interruptedTransfer = store.LoadJobs().Single(job => job.Id == flexibleId);
+                    interruptedTransfer.Transfers.Single().Effects.Single(effect => effect.State == TransferEffectState.Applied)
+                        .State = TransferEffectState.Applying;
+                    interruptedTransfer.Status = JobStatus.Working;
+                    interruptedTransfer.ExternalInProgress = true;
+                    store.Save(interruptedTransfer);
+                    window = new AssistantWindow(store, runner, models, google, new AssistantVoice(root), hotkeys, pet.DisplayName);
+                    window.Present();
+                    await CheckReturnAfterRestartAsync(window, root, store, flexibleId);
                     await CheckQueueAsync(window, root, store, runner);
                     CheckSemanticSearchWindow(window);
 
@@ -312,6 +325,8 @@ internal static class UiSmoke
 
     private static async Task CheckQueueAsync(AssistantWindow window, string root, AssistantStore store, AssistantRunner runner)
     {
+        var access = (ComboBox)window.FindName("CatAccessPicker");
+        access.SelectedIndex = 0;
         string source = Directory.CreateDirectory(Path.Combine(root, "queue-source")).FullName;
         string dest = Directory.CreateDirectory(Path.Combine(root, "queue-target")).FullName;
         File.WriteAllText(Path.Combine(source, "report.txt"), "queue");
@@ -361,6 +376,23 @@ internal static class UiSmoke
                 throw new InvalidOperationException("The queue must run in order without changing the open draft.");
         }
         finally { runner.Changed -= RecordStart; }
+
+        access.SelectedIndex = 1;
+        string reviewTarget = Directory.CreateDirectory(Path.Combine(root, "queue-review")).FullName;
+        string moveTarget = Directory.CreateDirectory(Path.Combine(root, "queue-move")).FullName;
+        Click(window, "NewButton");
+        prompt.Text = $"Copy file report.txt from \"{source}\" to \"{reviewTarget}\", ask me first.";
+        Click(window, "SendButton");
+        await WaitForProjectAsync(() => approval.IsVisible);
+        var review = (AssistantJob)jobs.SelectedItem;
+        var queuedMove = Enqueue($"Move file report.txt from \"{source}\" to \"{moveTarget}\"");
+        jobs.SelectedItem = review;
+        Click(window, "ApproveButton");
+        await WaitForProjectAsync(() => queuedMove.Status == JobStatus.Done);
+        if (File.Exists(Path.Combine(source, "report.txt")) ||
+            File.ReadAllText(Path.Combine(moveTarget, "report.txt")) != "queue" ||
+            queuedMove.Transfers.Single().Effects.Single().State != TransferEffectState.Applied)
+            throw new InvalidOperationException("Queued transfers must use the same Extended access policy and journal.");
         Console.WriteLine("PASS WPF queued tasks persist, run in order, can be removed and leave the draft intact");
     }
 
@@ -545,6 +577,192 @@ internal static class UiSmoke
             !File.Exists(Path.Combine(batchSource, "nested", "untouched.txt")))
             throw new InvalidOperationException("Batch move must move only the files in the approved preview.");
         Console.WriteLine("PASS WPF batch copy and move, full preview, preflight and top-level selection");
+    }
+
+    private static async Task CheckLocalTransferAsync(AssistantWindow window, string root, AssistantStore store)
+    {
+        string source = Directory.CreateDirectory(Path.Combine(root, "local-downloads")).FullName;
+        var docs = Directory.CreateDirectory(Path.Combine(root, "local-project", "docs"));
+        const string name = "Задание на практику - Тестирование ПО (2026) (1)";
+        File.WriteAllText(Path.Combine(source, name + ".pdf"), "pdf fixture");
+        File.WriteAllText(Path.Combine(source, name + ".txt"), "text fixture");
+        var options = store.ReadSetting("model", new ModelOptions(), secret: true);
+        store.WriteSetting("model", new ModelOptions(), secret: true);
+        try
+        {
+            Click(window, "NewButton");
+            var prompt = (TextBox)window.FindName("Prompt");
+            var panel = (FrameworkElement)window.FindName("ApprovalPanel");
+            var job = (ListBox)window.FindName("Jobs");
+            string original = $"братан возьми файл из \"{source}\" {name} и перенеси его в наш проект в папку с документами";
+            prompt.Text = "поставь таймер на 12 минут";
+            Click(window, "SendButton");
+            await WaitForProjectAsync(() => job.SelectedItem is AssistantJob { Status: JobStatus.Done });
+            window.SetEditableFile(docs.Parent!.FullName, project: true);
+            var interrupted = (AssistantJob)job.SelectedItem;
+            interrupted.Status = JobStatus.Failed;
+            interrupted.ProjectCheckpoint = new() { Root = docs.Parent.FullName, Request = original, Turns = [] };
+            window.RefreshPauseState();
+            if (window.FindName("ResumeLabel") is not TextBlock { IsVisible: true, Text.Length: > 0 })
+                throw new InvalidOperationException("The resume action must have a visible label.");
+            Click(window, "ResumeButton");
+            var send = (Button)window.FindName("SendButton");
+            await WaitForProjectAsync(() => interrupted.Status == JobStatus.Waiting && send.IsEnabled);
+            if (interrupted.ProjectCheckpoint is not null || !interrupted.Turns.Last().Text.Contains(name + ".pdf") ||
+                !interrupted.Turns.Last().Text.Contains(name + ".txt") || panel.IsVisible)
+                throw new InvalidOperationException("Resuming a legacy transfer must offer matching local files without invoking the model.");
+
+            prompt.Text = "давай тхт";
+            Click(window, "SendButton");
+            await WaitForProjectAsync(() => panel.IsVisible || interrupted.Status is JobStatus.Failed or JobStatus.Approval ||
+                interrupted.Status == JobStatus.Waiting && interrupted.Turns.Any(turn => turn is { Role: "user", Text: "давай тхт" }));
+            if (!panel.IsVisible)
+                throw new InvalidOperationException($"Selecting TXT did not reach approval: {interrupted.Status}: {interrupted.Turns.Last().Text}");
+            if (File.Exists(Path.Combine(docs.FullName, name + ".txt")))
+                throw new InvalidOperationException("The selected file must wait for transfer approval.");
+            Click(window, "ApproveButton");
+            await WaitForProjectAsync(() => interrupted.Status == JobStatus.Done);
+            if (File.Exists(Path.Combine(source, name + ".txt")) || !File.Exists(Path.Combine(source, name + ".pdf")) ||
+                File.ReadAllText(Path.Combine(docs.FullName, name + ".txt")) != "text fixture")
+                throw new InvalidOperationException("Only the chosen TXT must move into the project docs.");
+
+            Click(window, "NewButton");
+            window.SetEditableFile(docs.Parent.FullName, project: true);
+            prompt.Text = original;
+            Click(window, "SendButton");
+            await WaitForProjectAsync(() => panel.IsVisible);
+            Click(window, "DeclineButton");
+            await WaitForProjectAsync(() => !panel.IsVisible && send.IsEnabled);
+            if (!File.Exists(Path.Combine(source, name + ".pdf")))
+                throw new InvalidOperationException("A fresh request must take the same local route and honor rejection.");
+
+            File.WriteAllText(Path.Combine(source, name + ".txt"), "text fixture");
+            prompt.Text = original;
+            Click(window, "SendButton");
+            await WaitForProjectAsync(() => job.SelectedItem is AssistantJob { Status: JobStatus.Waiting } && send.IsEnabled);
+            prompt.Text = "а давай ты соберешь эти два файла в папку и перенесешь саму папку";
+            Click(window, "SendButton");
+            await WaitForProjectAsync(() => panel.IsVisible);
+            string grouped = Path.Combine(docs.FullName, name);
+            if (Directory.Exists(grouped) || !((TextBox)window.FindName("ApprovalText")).Text.Contains(grouped))
+                throw new InvalidOperationException("The new folder must appear in the approval preview before it exists.");
+            Click(window, "ApproveButton");
+            await WaitForProjectAsync(() => job.SelectedItem is AssistantJob { Status: JobStatus.Done } && send.IsEnabled);
+            if (!File.Exists(Path.Combine(grouped, name + ".txt")) || !File.Exists(Path.Combine(grouped, name + ".pdf")) ||
+                Directory.GetFiles(source).Length != 0)
+                throw new InvalidOperationException("Both files must move into the approved folder.");
+        }
+        finally { store.WriteSetting("model", options, secret: true); }
+        Console.WriteLine("PASS WPF transfer understands colloquial TXT and grouping both files, with approval");
+    }
+
+    private static async Task<string> CheckFlexibleActionsAsync(AssistantWindow window, string root, AssistantStore store)
+    {
+        string source = Directory.CreateDirectory(Path.Combine(root, "action-source")).FullName;
+        string project = Directory.CreateDirectory(Path.Combine(root, "action-project")).FullName;
+        string grouped = Path.Combine(project, "docs", "Для сдачи");
+        string txt = Path.Combine(source, "Схема сети.txt");
+        string pdf = Path.Combine(source, "Схема сети.pdf");
+        File.WriteAllText(txt, "text");
+        File.WriteAllText(pdf, "pdf");
+        File.WriteAllText(Path.Combine(source, "Посторонний файл.txt"), "keep");
+        store.WriteSetting("model", new ModelOptions(ModelKind.Gemini, "test-model", "test-key"), secret: true);
+        ((ComboBox)window.FindName("CatAccessPicker")).SelectedIndex = 1;
+        Click(window, "NewButton");
+        window.SetEditableFile(project, project: true);
+        var prompt = (TextBox)window.FindName("Prompt");
+        var send = (Button)window.FindName("SendButton");
+        var approval = (FrameworkElement)window.FindName("ApprovalPanel");
+        var list = (ListBox)window.FindName("Jobs");
+        async Task<AssistantJob> Send(string request)
+        {
+            prompt.Text = request;
+            Click(window, "SendButton");
+            await WaitForProjectAsync(() => send.IsEnabled || approval.IsVisible);
+            return (AssistantJob)list.SelectedItem;
+        }
+
+        var task = await Send($"Из \"{source}\" захвати задание про сеть и положи в проект");
+        if (task.Status != JobStatus.Waiting || task.TransferSearch?.Candidates.Length != 2 ||
+            task.ProjectCheckpoint is not null || Directory.Exists(grouped) || approval.IsVisible)
+            throw new InvalidOperationException("The model must route a free-form task to file search and ask about genuine ambiguity.");
+
+        await Send("Забери обе версии в свежий каталог «Для сдачи» под документацией проекта");
+        if (task.Status != JobStatus.Done || approval.IsVisible || File.Exists(pdf) || File.Exists(txt) ||
+            task.Transfers.Single().Effects.Length != 2 ||
+            !task.Transfers.Single().Effects.All(effect => effect.State == TransferEffectState.Applied) ||
+            File.ReadAllText(Path.Combine(grouped, "Схема сети.pdf")) != "pdf" ||
+            File.ReadAllText(Path.Combine(grouped, "Схема сети.txt")) != "text")
+            throw new InvalidOperationException("A clarification must update the plan and run without approval in Extended access.");
+
+        await Send("Текстовую верни, PDF пусть остаётся");
+        if (task.Status != JobStatus.Done || approval.IsVisible || File.ReadAllText(txt) != "text" || File.Exists(pdf) ||
+            File.Exists(Path.Combine(grouped, "Схема сети.txt")) || !File.Exists(Path.Combine(grouped, "Схема сети.pdf")))
+            throw new InvalidOperationException("A semantic follow-up must return only the selected journaled file.");
+
+        string reviewSource = Directory.CreateDirectory(Path.Combine(root, "action-review-source")).FullName;
+        string reviewTarget = Directory.CreateDirectory(Path.Combine(root, "action-review-target")).FullName;
+        File.WriteAllText(Path.Combine(reviewSource, "report.txt"), "review");
+        Click(window, "NewButton");
+        var review = await Send($"Move file report.txt from \"{reviewSource}\" to \"{reviewTarget}\", ask me first.");
+        if (review.Status != JobStatus.Approval || !approval.IsVisible || File.Exists(Path.Combine(reviewTarget, "report.txt")))
+            throw new InvalidOperationException("Extended access must respect an explicit request for review.");
+        Click(window, "DeclineButton");
+        await WaitForProjectAsync(() => send.IsEnabled);
+        Console.WriteLine("PASS WPF free-form file search, revised group transfer and selective return through model tools");
+        return task.Id;
+    }
+
+    private static async Task CheckReturnAfterRestartAsync(AssistantWindow window, string root, AssistantStore store, string id)
+    {
+        var model = store.ReadSetting("model", new ModelOptions(), secret: true);
+        store.WriteSetting("model", new ModelOptions(), secret: true);
+        try
+        {
+            var list = (ListBox)window.FindName("Jobs");
+            var prompt = (TextBox)window.FindName("Prompt");
+            var send = (Button)window.FindName("SendButton");
+            var approval = (FrameworkElement)window.FindName("ApprovalPanel");
+            var task = list.Items.OfType<AssistantJob>().Single(job => job.Id == id);
+            var other = list.Items.OfType<AssistantJob>().First(job => job.Id != id &&
+                job.Transfers.Any(receipt => receipt.Move && receipt.Effects.Any(effect => effect.State == TransferEffectState.Applied)));
+            list.SelectedItem = task;
+            var pdf = task.Transfers.Single().Effects.Single(effect => effect.Destination.EndsWith(".pdf", StringComparison.Ordinal));
+            if (task.Status != JobStatus.Stopped || pdf.State != TransferEffectState.Applied)
+                throw new InvalidOperationException("Startup must reconcile a move interrupted after the filesystem write.");
+            async Task Send(string request)
+            {
+                prompt.Text = request;
+                Click(window, "SendButton");
+                await WaitForProjectAsync(() => send.IsEnabled || approval.IsVisible);
+                if (approval.IsVisible)
+                    throw new InvalidOperationException("Extended access must not request routine approval.");
+            }
+
+            File.WriteAllText(pdf.Source, "do not replace");
+            await Send("верни обратно");
+            if (task.Status != JobStatus.Failed || File.ReadAllText(pdf.Source) != "do not replace" || !File.Exists(pdf.Destination))
+                throw new InvalidOperationException("An occupied original path must block undo without moving either file.");
+            File.Delete(pdf.Source);
+            string[] otherPaths = other.Transfers.SelectMany(receipt => receipt.Effects)
+                .Where(effect => effect.State == TransferEffectState.Applied).Select(effect => effect.Destination).ToArray();
+            await Send("верни обратно");
+            await Send("верни обратно");
+            if (task.Status != JobStatus.Done || File.ReadAllText(pdf.Source) != "pdf" || File.Exists(pdf.Destination) ||
+                !otherPaths.All(File.Exists) || !task.Turns.Last().Text.Contains("already", StringComparison.OrdinalIgnoreCase) &&
+                !task.Turns.Last().Text.Contains("уже", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Offline undo after restarting must be idempotent and scoped to the current chat.");
+            await Send($"верни обратно из чата «{other.Title}»");
+            if (task.Status != JobStatus.Done || otherPaths.Any(File.Exists))
+                throw new InvalidOperationException("An exact cross-chat reference must allow returning that chat's files.");
+            Click(window, "NewButton");
+            window.SetEditableFile(Path.Combine(root, "action-project"), project: true);
+            await Send("верни обратно");
+            if (list.SelectedItem is not AssistantJob { Status: JobStatus.Waiting } fresh || fresh.Steps.Count != 0)
+                throw new InvalidOperationException("A chat without recorded effects must ask instead of running project commands.");
+            Console.WriteLine("PASS WPF persisted undo after restart with no model, collision protection and chat isolation");
+        }
+        finally { store.WriteSetting("model", model, secret: true); }
     }
 
     private static async Task CheckFolderTransfersAsync(AssistantWindow window, string root, AssistantStore store)

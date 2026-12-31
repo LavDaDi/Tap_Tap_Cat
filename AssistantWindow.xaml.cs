@@ -114,9 +114,16 @@ public partial class AssistantWindow : Window
         DeclineButton.Content = L("Отменить", "Cancel");
         System.Windows.Automation.AutomationProperties.SetName(Prompt, L("Текст просьбы", "Request text"));
         history = store.LoadJobs();
+        foreach (var job in history.Where(job => job.Status != JobStatus.Working && job.Transfers.Any(receipt =>
+                     receipt.Effects.Any(effect => effect.State is TransferEffectState.Applying or TransferEffectState.Returning))))
+        {
+            RecoverTransfer(job);
+            store.Save(job);
+        }
         foreach (var job in history.Where(job => job.Status == JobStatus.Working))
         {
-            job.Status = job.ExternalInProgress ? JobStatus.Uncertain :
+            bool recoveredTransfer = RecoverTransfer(job);
+            job.Status = job.ExternalInProgress && !recoveredTransfer ? JobStatus.Uncertain :
                 job.ProjectCheckpoint is not null ? JobStatus.Paused : JobStatus.Stopped;
             job.ExternalInProgress = false;
             store.Save(job);
@@ -404,14 +411,16 @@ public partial class AssistantWindow : Window
         DeclineButton.IsEnabled = !busy || reviewingProjectCommand;
         ResumeButton.Visibility = !busy && !models.IsPaused &&
             (selected?.Status == JobStatus.Uncertain ||
+             selected is { FileTransferStart: not null, Status: JobStatus.Failed or JobStatus.Stopped } ||
              selected is { ProjectCheckpoint: not null } recoverable && !projectPreviews.ContainsKey(recoverable.Id) ||
              EditablePath is null && (selected?.Status is JobStatus.Failed or JobStatus.Stopped))
             ? Visibility.Visible : Visibility.Collapsed;
         bool needsInspection = selected?.Status == JobStatus.Uncertain;
-        LabelIcon(ResumeButton, needsInspection ? L("Проверил результат", "I checked the result") : L("Продолжить", "Resume"));
+        ResumeLabel.Text = needsInspection ? L("Проверил результат", "I checked the result") : L("Продолжить поручение", "Resume task");
+        LabelIcon(ResumeButton, ResumeLabel.Text);
         ResumeIcon.Data = System.Windows.Media.Geometry.Parse(needsInspection
-            ? "M 1,7 L 5,11 L 13,2 L 14,3 L 5,14 L 0,8 Z"
-            : "M 3,1 L 14,8 L 3,15 Z");
+            ? "M 1,7 L 5,11 L 13,3"
+            : "M 1,7 H 13 M 8,2 L 13,7 L 8,12");
         AttachmentNames.Text = string.Join(" · ", attachments.Select(Path.GetFileName));
         DataNotice.Text = AssistantModels.CloudName(options.Kind) is { } provider
             ? L($"{provider} получит сообщения, текст прочитанных файлов и вложений, а также результаты инструментов.",
@@ -614,7 +623,9 @@ public partial class AssistantWindow : Window
             StopByRequest(text);
             return;
         }
-        if (text.Length > 0 && !LocalRequests.IsReminderCancellation(text) &&
+        bool newTransfer = IsFileTransferRequest(text);
+        bool returnTransfer = IsFileReturnRequest(text) || (!newTransfer && selected?.FileReturnStart is not null);
+        if (text.Length > 0 && !newTransfer && !returnTransfer && !LocalRequests.IsReminderCancellation(text) &&
             selected is { ProjectCheckpoint: { } checkpoint, Status: not JobStatus.Uncertain } jobToClarify &&
             (active is null || jobToClarify == activeJob))
         {
@@ -633,7 +644,12 @@ public partial class AssistantWindow : Window
         var options = Options;
         var job = selected ?? new AssistantJob { Title = text[..Math.Min(text.Length, 90)] };
         bool cancelReminder = LocalRequests.IsReminderCancellation(text);
-        if (!cancelReminder && (IsFileTransferRequest(text) || job.FileTransferStart is not null))
+        if (!cancelReminder && returnTransfer)
+        {
+            await SubmitFileReturnAsync(job, options, text);
+            return;
+        }
+        if (!cancelReminder && (newTransfer || job.FileTransferStart is not null))
         {
             await SubmitFileTransferAsync(job, options, text);
             return;
@@ -657,7 +673,7 @@ public partial class AssistantWindow : Window
             VoiceState.Text = "";
             if (!cancelReminder)
                 attachments.Clear();
-            await RunAsync(cancellation => runner.RunAsync(job, options, cancellation));
+            await RunChatJobAsync(job, options);
         }
         catch (Exception error)
         {
@@ -733,6 +749,17 @@ public partial class AssistantWindow : Window
             return;
         }
         var options = Options;
+        if (job.FileTransferStart is not null)
+        {
+            await RunFileTransferAsync(job, options);
+            return;
+        }
+        if (job is { Status: JobStatus.Failed, ProjectCheckpoint: { } failed } &&
+            LocalFileTransfer.Parse(failed.Request, job.EditProject ? job.EditablePath : null) is not null)
+        {
+            await SubmitFileTransferAsync(job, options, failed.Request);
+            return;
+        }
         if (job.ProjectCheckpoint is not null)
         {
             if (options.Kind == ModelKind.None)
@@ -742,7 +769,7 @@ public partial class AssistantWindow : Window
             return;
         }
         if (AllowCalendarCloud(options))
-            await RunAsync(cancellation => runner.RunAsync(job, options, cancellation));
+            await RunChatJobAsync(job, options);
     }
     private static bool IsStopRequest(string text) => Regex.IsMatch(text,
         @"^(?:пожалуйста,?\s+|please\s+)?(?:стоп|(?:останови(?:ть)?|прекрати|отмени)(?:\s+(?:(?:это|текущее)\s+)?(?:поручение|выполнение|работу|действия|выполнение поручения))?|stop(?:\s+(?:the |this |current )?(?:task|work|actions))?|cancel\s+(?:the |this |current )?task)(?:,? пожалуйста)?[.!]?$",
@@ -765,7 +792,8 @@ public partial class AssistantWindow : Window
             return;
         }
         if (active is null && selected is { } job && job.Status != JobStatus.Uncertain &&
-            (job.ProjectCheckpoint is not null || job.Status == JobStatus.Approval ||
+            (job.ProjectCheckpoint is not null || job.FileTransferStart is not null || job.FileReturnStart is not null ||
+             job.Status == JobStatus.Approval ||
              projectPreviews.ContainsKey(job.Id) || filePreviews.ContainsKey(job.Id)))
         {
             Prompt.Clear();
@@ -781,6 +809,8 @@ public partial class AssistantWindow : Window
         AssistantRunner.SkipOutstanding(job);
         job.ProjectCheckpoint = null;
         job.FileTransferStart = null;
+        job.FileReturnStart = null;
+        job.TransferSearch = null;
         projectPreviews.Remove(job.Id);
         filePreviews.Remove(job.Id);
         job.Turns.Add(new("user", text));

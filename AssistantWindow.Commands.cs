@@ -35,8 +35,8 @@ public partial class AssistantWindow
         CatAccessPicker.SelectedIndex = catAccess == CatAccess.Dangerous ? 1 : 0;
         AutomationProperties.SetName(CatAccessPicker, L("Режим доступа котика", "Cat access mode"));
         CatAccessPicker.ToolTip = L(
-            "Аккуратный режим запрашивает подтверждение команд и Git, если ты их прямо не попросил. Расширенный доступ выполняет их сразу, если ты не попросил спросить.",
-            "Careful mode asks before running commands and Git unless you requested them directly. Extended access runs them unless you ask it to confirm.");
+            "В аккуратном режиме перенос требует подтверждения. В расширенном доступе однозначный перенос выполняется сразу, если ты не попросил согласовать его.",
+            "Careful mode asks before transfers. Extended access runs unambiguous transfers unless you ask for confirmation.");
     }
 
     private void ChangeCatAccess(object sender, SelectionChangedEventArgs e)
@@ -50,7 +50,7 @@ public partial class AssistantWindow
 
     private static bool IsProjectCommand(ToolCall? call) =>
         call?.Name == RunProjectCommand.Name || call?.Name == CommitProject.Name || call?.Name == MoveProjectToDesktopTool ||
-        call?.Name == TransferToolName;
+        call?.Name == TransferToolName || call?.Name == ReturnTransferToolName;
 
     private bool ResolveProjectCommand(bool approved)
     {

@@ -79,7 +79,10 @@ internal sealed class AssistantJob : INotifyPropertyChanged
     public FileEditPreferences FilePreferences { get; set; } = new();
     public ProjectCheckpoint? ProjectCheckpoint { get; set; }
     public int? FileTransferStart { get; set; }
+    public int? FileReturnStart { get; set; }
     public TransferDetails? LastTransfer { get; set; }
+    public List<TransferReceipt> Transfers { get; init; } = [];
+    public TransferSearch? TransferSearch { get; set; }
 
     internal void AddStep(string text)
     {

@@ -20,12 +20,15 @@ public partial class AssistantWindow
             Status = JobStatus.Queued
         };
         bool cancelReminder = LocalRequests.IsReminderCancellation(text);
-        bool transfer = !cancelReminder && IsFileTransferRequest(text);
+        bool clearReturn = !cancelReminder && IsFileReturnRequest(text);
+        bool transfer = !cancelReminder && !clearReturn && IsFileTransferRequest(text);
         if (transfer)
             job.FileTransferStart = 0;
+        if (clearReturn)
+            job.FileReturnStart = 0;
         try
         {
-            if (!transfer && !cancelReminder)
+            if (!transfer && !clearReturn && !cancelReminder)
                 ImportAttachments(job);
             job.Turns.Add(new("user", text));
             store.Save(job);
@@ -45,6 +48,7 @@ public partial class AssistantWindow
             return;
         job.Status = JobStatus.Cancelled;
         job.FileTransferStart = null;
+        job.FileReturnStart = null;
         job.Turns.Add(new("assistant", L("Поручение убрано из очереди.", "Task removed from the queue.")));
         runner.Record(job);
         ScheduleQueue();
@@ -82,10 +86,11 @@ public partial class AssistantWindow
                 {
                     string request = job.Turns[^1].Text;
                     var options = Options;
-                    bool transfer = job.FileTransferStart is not null;
+                    bool returnTransfer = job.FileReturnStart is not null;
+                    bool transfer = job.FileTransferStart is not null || returnTransfer;
                     string? path = LocalRequests.IsReminderCancellation(request) ? null : job.EditablePath;
-                    if (options.Kind == ModelKind.None &&
-                        (transfer || path is not null && !(job.EditProject && IsDesktopMoveRequest(request))))
+                    if (options.Kind == ModelKind.None && !transfer &&
+                        path is not null && !(job.EditProject && IsDesktopMoveRequest(request)))
                         throw new InvalidOperationException(L("Для этого поручения нужна подключённая модель.",
                             "This task requires a connected model."));
                     if (!transfer && path is null && !LocalRequests.IsReminderCancellation(request) &&
@@ -106,12 +111,14 @@ public partial class AssistantWindow
                             return;
                     }
 
-                    if (transfer)
+                    if (returnTransfer)
+                        await RunFileReturnAsync(job, options, request);
+                    else if (transfer)
                         await RunFileTransferAsync(job, options);
                     else if (path is not null)
                         await RunFileRequestAsync(job, options, path, request);
                     else
-                        await RunAsync(cancellation => runner.RunAsync(job, options, cancellation), job);
+                        await RunChatJobAsync(job, options);
                 }
                 catch (Exception error)
                 {

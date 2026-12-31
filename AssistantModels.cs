@@ -256,6 +256,8 @@ internal sealed partial class AssistantModels(HttpClient http, Func<ulong>? avai
                 _ => L($"Модель недоступна (HTTP {(int)response.StatusCode}). Повтори запрос или открой «Подключения».",
                     $"Model unavailable (HTTP {(int)response.StatusCode}). Try again or open Connections.")
             };
+            if ((int)response.StatusCode >= 500)
+                throw new HttpRequestException(message, inner: null, response.StatusCode);
             throw new InvalidOperationException(message);
         }
         await using var stream = await response.Content.ReadAsStreamAsync(deadline.Token);

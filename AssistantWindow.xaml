@@ -404,7 +404,8 @@
             <StackPanel DockPanel.Dock="Top">
                 <TextBlock x:Name="ChatTitle" Style="{StaticResource Heading}" FontSize="27" TextTrimming="CharacterEllipsis" Margin="0,0,0,8"
                            ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
-                <Border x:Name="StatusBadge" HorizontalAlignment="Left" CornerRadius="5" Padding="8,4" Margin="0,0,0,8"
+                <WrapPanel>
+                <Border x:Name="StatusBadge" HorizontalAlignment="Left" VerticalAlignment="Center" CornerRadius="5" Padding="8,4" Margin="0,0,10,8"
                         Background="{DynamicResource Surface}">
                     <DockPanel LastChildFill="True">
                         <Ellipse Width="6" Height="6" Fill="{Binding Foreground, ElementName=State}" Margin="0,0,6,0"
@@ -413,6 +414,16 @@
                                    Foreground="{DynamicResource Muted}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
                     </DockPanel>
                 </Border>
+                    <Button x:Name="ResumeButton" Click="Resume" Visibility="Collapsed" MinHeight="26" Padding="8,4"
+                            Margin="0,0,0,8" Background="Transparent">
+                        <StackPanel Orientation="Horizontal">
+                            <Path x:Name="ResumeIcon" Width="13" Height="13" Stretch="Uniform" VerticalAlignment="Center"
+                                  Stroke="{DynamicResource Plum}" StrokeThickness="1.5" StrokeLineJoin="Round"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                            <TextBlock x:Name="ResumeLabel" Margin="6,0,0,0" FontSize="12" FontWeight="SemiBold" />
+                        </StackPanel>
+                    </Button>
+                </WrapPanel>
                 <ProgressBar x:Name="WorkProgress" Height="3" IsIndeterminate="True" Visibility="Collapsed"
                              Foreground="{DynamicResource Plum}" Margin="0,0,0,6" AutomationProperties.Name="{Binding Text, ElementName=State}" />
                 <TextBlock x:Name="VoiceState" Foreground="{DynamicResource Plum}"
@@ -487,10 +498,6 @@
                     <ComboBox x:Name="CatAccessPicker" SelectionChanged="ChangeCatAccess" Margin="0,0,7,5"
                               VerticalAlignment="Top" />
                     <Button x:Name="ClearButton" Click="ClearFiles" Content="×" Margin="0,0,7,5" />
-                    <Button x:Name="ResumeButton" Click="Resume" Padding="9,7">
-                        <Path x:Name="ResumeIcon" Width="14" Height="14" Stretch="Uniform"
-                              Fill="{DynamicResource Plum}" Data="M 3,1 L 14,8 L 3,15 Z" />
-                    </Button>
                     </WrapPanel>
                 </DockPanel>
                     </StackPanel>

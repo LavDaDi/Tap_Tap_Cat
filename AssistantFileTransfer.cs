@@ -32,7 +32,8 @@ internal interface IAssistantTransferEntry
 internal sealed record AssistantFileTransfer(string Source, string Destination, bool Move, long Length, DateTime Modified)
     : IAssistantTransferEntry
 {
-    internal static AssistantFileTransfer Prepare(string sourceFolder, string fileName, string destinationFolder, bool move)
+    internal static AssistantFileTransfer Prepare(string sourceFolder, string fileName, string destinationFolder, bool move,
+        bool newDestinationFolder = false)
     {
         ValidateName(fileName);
         string source = Path.Combine(sourceFolder, fileName);
@@ -41,15 +42,21 @@ internal sealed record AssistantFileTransfer(string Source, string Destination, 
         EditableFile.RejectReparsePoints(source);
         if ((sourceInfo.Attributes & FileAttributes.Directory) != 0)
             throw new IOException(L("Указанный путь ведёт к папке.", "The source is a folder."));
-        CheckDestination(destination, source, move);
+        if (!newDestinationFolder)
+            CheckDestination(destination, source, move);
         return new(source, destination, move, sourceInfo.Length, sourceInfo.LastWriteTimeUtc);
     }
 
     public void VerifyUnchanged(CancellationToken cancellation)
     {
         cancellation.ThrowIfCancellationRequested();
-        EditableFile.RejectReparsePoints(Source);
         CheckDestination(Destination, Source, Move);
+        VerifySource();
+    }
+
+    internal void VerifySource()
+    {
+        EditableFile.RejectReparsePoints(Source);
         var current = new FileInfo(Source);
         if ((current.Attributes & FileAttributes.Directory) != 0 || current.Length != Length || current.LastWriteTimeUtc != Modified)
             throw SourceChanged();
@@ -122,14 +129,19 @@ internal sealed class AssistantFileTransferBatch
 {
     private readonly IAssistantTransferEntry[] entries;
     private readonly bool move;
+    private readonly string? newFolder;
     private int FileCount { get; }
     private int FolderCount => Count - FileCount;
     internal int Count => entries.Length;
+    internal TransferReceipt CreateReceipt(int requestIndex) => new(requestIndex, move,
+        entries.Select(entry => new TransferEffect(Guid.NewGuid().ToString("N"),
+            entry.Source, entry.Destination, entry is AssistantFolderTransfer)).ToArray(), newFolder);
 
-    private AssistantFileTransferBatch(IAssistantTransferEntry[] entries, int fileCount, bool move)
+    private AssistantFileTransferBatch(IAssistantTransferEntry[] entries, int fileCount, bool move, string? newFolder)
     {
         this.entries = entries;
         this.move = move;
+        this.newFolder = newFolder;
         FileCount = fileCount;
     }
 
@@ -142,13 +154,21 @@ internal sealed class AssistantFileTransferBatch
     };
 
     internal string Review => $"{(move ? L("Перенести", "Move") : L("Скопировать", "Copy"))} · {Scope}\n" +
+        (newFolder is null ? "" : L($"Создать папку: {newFolder}\n\n", $"Create folder: {newFolder}\n\n")) +
         string.Join("\n\n", entries.Select(entry => $"{entry.Source}\n→ {entry.Destination}"));
 
     internal static AssistantFileTransferBatch Prepare(string source, IReadOnlyList<string> fileNames,
-        IReadOnlyList<string> folderNames, string destination, bool move, CancellationToken cancellation)
+        IReadOnlyList<string> folderNames, string destination, bool move, CancellationToken cancellation, bool createDestination = false)
     {
         EditableFile.RejectReparsePoints(source);
-        EditableFile.RejectReparsePoints(destination);
+        if (createDestination)
+        {
+            if (folderNames.Count != 0)
+                throw new ArgumentException("Only files can be grouped into a new transfer folder.");
+            AssistantFileTransfer.CheckDestination(FirstMissingFolder(destination), source, move);
+        }
+        else
+            EditableFile.RejectReparsePoints(destination);
         var names = fileNames is ["*"]
             ? Directory.EnumerateFiles(source).Select(path => Path.GetFileName(path))
             : fileNames;
@@ -159,7 +179,7 @@ internal sealed class AssistantFileTransferBatch
             cancellation.ThrowIfCancellationRequested();
             if (!seen.Add(name))
                 throw DuplicateName(name);
-            entries.Add(AssistantFileTransfer.Prepare(source, name, destination, move));
+            entries.Add(AssistantFileTransfer.Prepare(source, name, destination, move, createDestination));
         }
         int fileCount = entries.Count;
         foreach (string name in folderNames)
@@ -171,23 +191,74 @@ internal sealed class AssistantFileTransferBatch
         }
         if (entries.Count == 0)
             throw new IOException(L("В исходной папке нет файлов для операции.", "There are no files to transfer."));
-        return new(entries.ToArray(), fileCount, move);
+        return new(entries.ToArray(), fileCount, move, createDestination ? destination : null);
     }
 
     private static IOException DuplicateName(string name) =>
         new(L($"Имя повторяется: {name}", $"Duplicate name: {name}"));
 
-    internal async Task<(int Completed, Exception? Error)> ExecuteAsync(CancellationToken cancellation)
+    private static string FirstMissingFolder(string destination)
+    {
+        string folder = destination;
+        while (Path.GetDirectoryName(folder) is { } parent && AssistantProject.ExistingAttributes(parent) is null)
+            folder = parent;
+        return folder;
+    }
+
+    internal async Task<(int Completed, Exception? Error)> ExecuteAsync(CancellationToken cancellation,
+        Func<int, FileMoveIdentity?, Task>? before = null, Func<int, Task>? after = null,
+        Func<string, Task>? folderCreated = null)
     {
         int completed = 0;
         try
         {
+            if (newFolder is not null)
+            {
+                foreach (var file in entries.Cast<AssistantFileTransfer>())
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    file.VerifySource();
+                }
+                string firstMissing = FirstMissingFolder(newFolder);
+                AssistantFileTransfer.CheckDestination(firstMissing, entries[0].Source, move);
+                string staging = Path.Combine(Path.GetDirectoryName(firstMissing)!, $".taptapcat-{Guid.NewGuid():N}.tmp");
+                Directory.CreateDirectory(staging);
+                try
+                {
+                    if (firstMissing != newFolder)
+                        Directory.CreateDirectory(Path.Combine(staging, Path.GetRelativePath(firstMissing, newFolder)));
+                    cancellation.ThrowIfCancellationRequested();
+                    Directory.Move(staging, firstMissing);
+                }
+                catch
+                {
+                    Directory.Delete(staging, recursive: firstMissing != newFolder);
+                    throw;
+                }
+                if (folderCreated is not null)
+                    await folderCreated(newFolder);
+            }
             // Recheck the entire preview before making the first change.
             foreach (var entry in entries)
                 entry.VerifyUnchanged(cancellation);
             foreach (var entry in entries)
             {
-                await entry.ExecuteAsync(cancellation);
+                cancellation.ThrowIfCancellationRequested();
+                if (move && entry is AssistantFileTransfer file && before is not null)
+                {
+                    using var handle = File.OpenHandle(file.Source, FileMode.Open, FileAccess.Read,
+                        FileShare.Read | FileShare.Delete);
+                    await before(completed, FileMoveIdentity.Read(handle));
+                    await entry.ExecuteAsync(cancellation);
+                }
+                else
+                {
+                    if (before is not null)
+                        await before(completed, null);
+                    await entry.ExecuteAsync(cancellation);
+                }
+                if (after is not null)
+                    await after(completed);
                 completed++;
             }
             return (completed, null);

@@ -196,6 +196,20 @@ static void CheckProjectCommandAccess(string root)
         status.RequiresConfirmation(CatAccess.Dangerous, "Выполни git status, но сначала спроси меня.") &&
         status.RequiresConfirmation(CatAccess.Dangerous, "Без моего подтверждения не запускай git status."),
         "dangerous cat respects explicit requests to confirm");
+    var clean = new AssistantProjectCommand(root, "git clean -fd docs/");
+    Check(clean.RequiresConfirmation(CatAccess.Dangerous, "Верни обратно.") &&
+        !clean.RequiresConfirmation(CatAccess.Dangerous, "Выполни git clean -fd docs/"),
+        "extended access does not preapprove a destructive Git command inferred from an ambiguous request");
+
+    string original = Path.Combine(root, "identity-original.txt");
+    string renamed = Path.Combine(root, "identity-renamed.txt");
+    File.WriteAllText(original, "original");
+    var identity = FileMoveIdentity.Read(original);
+    File.Move(original, renamed);
+    Check(identity.Matches(renamed), "a move preserves the journaled file identity");
+    File.WriteAllText(original, "replaced");
+    File.SetLastWriteTimeUtc(original, File.GetLastWriteTimeUtc(renamed));
+    Check(!identity.Matches(original), "an unrelated file of the same size and timestamp cannot stand in for the moved file");
 }
 
 static void CheckOriginalFileEditing(string root)
@@ -595,9 +609,38 @@ sealed class FakeApi(ModelKind provider) : HttpMessageHandler
         if (declarations[0].GetProperty("name").GetString() == "propose_file_transfer")
         {
             var requests = root.GetProperty("contents").EnumerateArray()
-                .Where(turn => turn.GetProperty("role").GetString() == "user")
+                .Where(turn => turn.GetProperty("role").GetString() == "user" &&
+                    turn.GetProperty("parts")[0].TryGetProperty("text", out _))
                 .Select(turn => turn.GetProperty("parts")[0].GetProperty("text").GetString()).ToArray();
             var paths = System.Text.RegularExpressions.Regex.Matches(string.Join(" ", requests), "\"([^\"]+)\"");
+            if (requests[0]?.Contains("задание про сеть", StringComparison.Ordinal) == true)
+            {
+                string instructions = root.GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString()!;
+                const string prefix = "Current application state (data): ";
+                using var state = JsonDocument.Parse(instructions[(instructions.IndexOf(prefix, StringComparison.Ordinal) + prefix.Length)..]);
+                var candidates = state.RootElement.GetProperty("savedCandidates");
+                if (candidates.ValueKind == JsonValueKind.Null && root.GetProperty("contents").GetArrayLength() == 1)
+                    return GeminiReply(GeminiCall("propose_file_transfer", "unverified-name", new
+                    {
+                        operation = "move", source_folder = paths[0].Groups[1].Value, destination_folder = "project",
+                        file_names = new[] { "Схема сети.txt" }, folder_names = Array.Empty<string>()
+                    }));
+                if (candidates.ValueKind == JsonValueKind.Null)
+                    return GeminiReply(GeminiCall("find_transfer_items", "find-files",
+                        new { folder = paths[0].Groups[1].Value, query = "Схема сети" }));
+                if (candidates.GetArrayLength() != 2)
+                    throw new InvalidOperationException("The semantic workflow needs both matching candidates.");
+                if (requests.Length == 1)
+                    return GeminiReply(GeminiCall("answer_file_question", "which-files",
+                        new { text = "Нашёл TXT и PDF. Какую версию взять?" }));
+                if (requests[^1]?.Contains("свежий каталог", StringComparison.Ordinal) != true)
+                    throw new InvalidOperationException("The model must receive the latest change to the requested plan.");
+                return GeminiReply(GeminiCall("transfer_found_items", "move-both", new
+                {
+                    candidate_ids = candidates.EnumerateArray().Select(item => item.GetProperty("Id").GetString()).ToArray(),
+                    operation = "move", destination_folder = "project/docs", new_folder = "Для сдачи"
+                }));
+            }
             if (paths.Count < 2)
                 return GeminiReply(GeminiCall("answer_file_question", "clarify", new { text = "Where should I put the file?" }));
             string transferRequest = requests[0]!;
@@ -618,11 +661,23 @@ sealed class FakeApi(ModelKind provider) : HttpMessageHandler
                 destination_folder = paths[1].Groups[1].Value
             }));
         }
+        if (declarations[0].GetProperty("name").GetString() == "return_moved_files")
+        {
+            using var input = JsonDocument.Parse(root.GetProperty("contents")[0].GetProperty("parts")[0].GetProperty("text").GetString()!);
+            var file = input.RootElement.GetProperty("files").EnumerateArray()
+                .Single(item => item.GetProperty("name").GetString()!.EndsWith(".txt", StringComparison.Ordinal));
+            return GeminiReply(GeminiCall("return_moved_files", "return-txt",
+                new { effect_ids = new[] { file.GetProperty("Id").GetString() } }));
+        }
         if (declarations[0].GetProperty("name").GetString() == "find_project_files")
         {
             var history = root.GetProperty("contents");
             using var input = JsonDocument.Parse(history[0].GetProperty("parts")[0].GetProperty("text").GetString()!);
             string task = input.RootElement.GetProperty("request").GetString()!;
+            if (task.Contains("задание про сеть", StringComparison.Ordinal))
+                return GeminiReply(GeminiCall("handle_file_actions", "dispatch-transfer", new { intent = "transfer" }));
+            if (task == "Текстовую верни, PDF пусть остаётся")
+                return GeminiReply(GeminiCall("handle_file_actions", "dispatch-return", new { intent = "return" }));
             if (task == "Run Start-Sleep -Milliseconds 750, then предложи создать notes.md.")
             {
                 if (body.Contains("The proposed changes were saved.", StringComparison.Ordinal))

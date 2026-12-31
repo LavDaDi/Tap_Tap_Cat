@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -11,6 +13,7 @@ namespace TapTapCat;
 public partial class AssistantWindow
 {
     private const string TransferToolName = "propose_file_transfer";
+    private const string ReturnTransferToolName = "return_moved_files";
     private static readonly ModelTool ProposeFileTransfer = ModelTool.Create(TransferToolName,
         "Prepare a preview of copying or moving files and whole folders from one parent folder to another. " +
         "Put exact file names in file_names and exact folder names in folder_names. Use an empty array for an unused group. " +
@@ -20,25 +23,24 @@ public partial class AssistantWindow
         ("folder_names", "string[]"), ("destination_folder", "string"));
 
     private static bool IsFileTransferRequest(string request) =>
-        !IsDesktopMoveRequest(request) && Regex.IsMatch(request,
-            @"^(?:пожалуйста,?\s+|please\s+)?(?:скопируй|скопировать|перенеси|перенести|перемести|переместить|сделай копию|можешь (?:скопировать|перенести|переместить)|copy|move|make a copy of)\b",
+        LocalFileTransfer.IsTakeRequest(request) || !IsDesktopMoveRequest(request) && Regex.IsMatch(request,
+            @"^(?:(?:братан|котик|пожалуйста|please),?\s+)*(?:скопируй|скопировать|перенеси|перенести|перемести|переместить|сделай копию|можешь (?:скопировать|перенести|переместить)|copy|move|make a copy of)\b",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) &&
         Regex.IsMatch(request, @"(?:\b(?:файл[а-я]*|папк[а-я]*|папок|каталог[а-я]*|из загрузок|files?|folders?|director(?:y|ies)|downloads)\b|\.[\p{L}\d]{1,12}\b|[a-z]:[\\/]|\\\\)",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private async Task SubmitFileTransferAsync(AssistantJob job, ModelOptions options, string request)
     {
-        if (options.Kind == ModelKind.None)
-        {
-            VoiceState.Text = L("Подключи или возобнови модель для подготовки переноса.", "Connect or resume a model to prepare the transfer.");
-            return;
-        }
-
         AssistantRunner.SkipOutstanding(job);
         projectPreviews.Remove(job.Id);
         filePreviews.Remove(job.Id);
         job.ProjectCheckpoint = null;
-        job.FileTransferStart ??= job.Turns.Count;
+        job.FileReturnStart = null;
+        if (job.FileTransferStart is null)
+        {
+            job.FileTransferStart = job.Turns.Count;
+            job.TransferSearch = null;
+        }
         job.Turns.Add(new("user", request));
         SelectNewJob(job);
         deletionTarget = null;
@@ -65,76 +67,112 @@ public partial class AssistantWindow
 
     private async Task ProcessFileTransferAsync(AssistantJob job, ModelOptions options, CancellationToken cancellation)
     {
-        var turns = job.Turns.Skip(job.FileTransferStart!.Value).Where(turn => turn.Role is "user" or "assistant").ToArray();
-        const string instructions =
-            "Help the user copy or move files and folders between two existing parent folders. Use propose_file_transfer once " +
-            "when the user has specified both parent folders and the exact names of items to transfer, or explicitly requested all files. " +
-            "An absolute path to a source item supplies its name and parent folder. A name of a folder means to transfer the whole folder " +
-            "with all its contents under the destination folder. Do not list its children individually. " +
-            "All files means files directly in that folder, without subfolders. Ask for clarification for a filter or an unnamed folder tree. " +
-            "Use known folder aliases or only absolute folder paths the user actually supplied. " +
-            "The destination must be an existing folder. When the request is to make a copy and put it elsewhere, use copy to retain the original. " +
-            "Use answer_file_question to ask in the user's language for missing details. Do not invent file names or folders.";
-        var reply = await models.NextAsync(options, instructions, turns, [ProposeFileTransfer, AnswerQuestion], cancellation, requireTool: true);
-        cancellation.ThrowIfCancellationRequested();
-        if (reply.Calls is not { Length: 1 } calls)
+        int start = job.FileTransferStart ?? throw new InvalidOperationException("Missing transfer request.");
+        var turns = job.Turns.Skip(start).Where(turn => turn.Role is "user" or "assistant").ToList();
+        string[] userMessages = turns.Where(turn => turn.Role == "user").Select(turn => turn.Text).ToArray();
+        var local = LocalFileTransfer.Parse(userMessages[0], job.EditProject ? job.EditablePath : null);
+        if (options.Kind != ModelKind.None)
         {
-            job.Turns.Add(new("assistant", string.IsNullOrWhiteSpace(reply.Text)
-                ? L("Укажи имена файлов или папок и куда их поместить.",
-                    "Specify the file or folder names and where to put them.")
-                : reply.Text));
-            job.Status = JobStatus.Waiting;
+            try
+            {
+                await ProcessModelTransferAsync(job, options, turns, userMessages, cancellation);
+                return;
+            }
+            catch (HttpRequestException) when (local is not null && job.FileTransferStart is not null)
+            {
+                // The exact local workflow can also run while the model provider is unavailable.
+            }
+        }
+        if (local is null)
+        {
+            ReturnMessage(job, JobStatus.Waiting, L("Для такого запроса нужна подключённая модель. Можно указать имя файла и обе папки.",
+                "This request needs a connected model. You can also specify a file name and both folders."));
+            return;
+        }
+        if (local.Destination.Length == 0)
+        {
+            ReturnMessage(job, JobStatus.Waiting, L("Выбери папку проекта и скажи, когда продолжить.",
+                "Choose a project folder and tell me when to continue."));
             return;
         }
 
-        var call = calls[0];
-        using var args = JsonDocument.Parse(call.Arguments);
-        if (call.Name == AnswerQuestion.Name)
+        string? answer = userMessages.Length > 1 ? userMessages[^1] : null;
+        var candidates = await Task.Run(() => local.FindCandidates(cancellation), cancellation);
+        var choice = LocalFileTransfer.Choose(answer, candidates);
+        if (choice is null)
         {
-            AnswerQuestion.Validate(args.RootElement);
-            job.Turns.Add(new("assistant", args.RootElement.GetProperty("text").GetString()!));
-            job.Status = JobStatus.Waiting;
+            string question = candidates.Length == 0
+                ? L($"Файл «{local.Name}» не найден. Уточни имя файла.", $"“{local.Name}” was not found. What is the file name?")
+                : L("Какой вариант взять? Можно ответить, например, «давай тхт», «первый» или «оба в одну папку».",
+                    "Which files should I use? You can say “use the TXT”, “the first one” or “both in one folder”.") +
+                    "\n\n" + string.Join("\n", candidates.Select((name, i) => $"{i + 1}. {name}"));
+            ReturnMessage(job, JobStatus.Waiting, question);
             return;
         }
-        if (call.Name != TransferToolName)
-            throw new InvalidOperationException(L("Модель вернула неизвестное действие.", "The model returned an unknown action."));
-        ProposeFileTransfer.Validate(args.RootElement);
-        var values = args.RootElement;
-        bool move = values.GetProperty("operation").GetString() switch
+
+        string destination = Path.GetFullPath(local.Destination);
+        if (choice.Together)
         {
-            "move" => true,
-            "copy" => false,
-            _ => throw new ArgumentException(L("Укажи, нужно копирование или перенос.", "Specify whether to copy or move."))
-        };
-        var userMessages = turns.Where(turn => turn.Role == "user").Select(turn => turn.Text).ToArray();
-        string source = ResolveTransferFolder(values.GetProperty("source_folder").GetString()!, job, userMessages);
-        string destination = ResolveTransferFolder(values.GetProperty("destination_folder").GetString()!, job, userMessages);
-        var fileNames = values.GetProperty("file_names").EnumerateArray().Select(value => value.GetString()!).ToArray();
-        var folderNames = values.GetProperty("folder_names").EnumerateArray().Select(value => value.GetString()!).ToArray();
-        VerifyRequestedItems(fileNames, folderNames, userMessages);
+            destination = Path.Combine(destination, local.Name);
+            if (AssistantProject.ExistingAttributes(destination) is not null)
+                throw new IOException(L($"Папка для группы уже существует: {destination}",
+                    $"The requested group folder already exists: {destination}"));
+        }
+        await ReviewAndExecuteTransferAsync(job, new(Guid.NewGuid().ToString("N"), TransferToolName, "{}"),
+            Path.GetFullPath(local.Source), destination, choice.Files, [], local.Move, cancellation,
+            createDestination: !Directory.Exists(destination));
+    }
+
+    private async Task ReviewAndExecuteTransferAsync(AssistantJob job, ToolCall call, string source, string destination,
+        string[] fileNames, string[] folderNames, bool move, CancellationToken cancellation, bool createDestination = false)
+    {
         int requestIndex = job.Turns.FindLastIndex(turn => turn.Role == "user");
         var (batch, details) = await Task.Run(() =>
         {
-            var prepared = AssistantFileTransferBatch.Prepare(source, fileNames, folderNames, destination, move, cancellation);
+            var prepared = AssistantFileTransferBatch.Prepare(source, fileNames, folderNames, destination, move, cancellation, createDestination);
             return (prepared, prepared.Describe(requestIndex, destination));
         }, cancellation);
         job.LastTransfer = details;
         string review = batch.Review;
-        if (!await ReviewProjectActionAsync(job, call, review, cancellation))
+        var requests = job.Turns.Skip(job.FileTransferStart ?? requestIndex)
+            .Where(turn => turn.Role == "user").Select(turn => turn.Text);
+        if (RequiresTransferReview(requests) &&
+            !await ReviewProjectActionAsync(job, call with { Name = TransferToolName }, review, cancellation))
         {
             job.FileTransferStart = null;
+            job.TransferSearch = null;
             return;
         }
 
         cancellation.ThrowIfCancellationRequested();
         job.FileTransferStart = null;
+        job.TransferSearch = null;
+        var receipt = batch.CreateReceipt(requestIndex);
+        job.Transfers.Add(receipt);
         job.Status = JobStatus.Working;
         workStage = move ? L("Переношу…", "Moving…") : L("Копирую…", "Copying…");
         job.ExternalInProgress = true;
         job.AddStep(review);
         runner.Record(job);
-        var (completed, error) = await Task.Run(() => batch.ExecuteAsync(cancellation));
-        job.ExternalInProgress = false;
+        int completed;
+        Exception? error;
+        try
+        {
+            (completed, error) = await Task.Run(() => batch.ExecuteAsync(cancellation,
+                (index, identity) => SaveTransferEffect(job, receipt.Effects[index], TransferEffectState.Applying, identity),
+                index => SaveTransferEffect(job, receipt.Effects[index], TransferEffectState.Applied),
+                folder => Dispatcher.InvokeAsync(() =>
+                {
+                    receipt.CreatedFolder = folder;
+                    store.Save(job);
+                }).Task));
+        }
+        finally
+        {
+            job.ExternalInProgress = false;
+            foreach (var effect in receipt.Effects)
+                effect.Reconcile();
+        }
         if (error is null)
         {
             string operation = move ? L("Перенос завершён.", "Move complete.") : L("Копирование завершено.", "Copy complete.");
@@ -151,6 +189,20 @@ public partial class AssistantWindow
         job.Status = stopped ? JobStatus.Stopped : JobStatus.Failed;
     }
 
+    private bool RequiresTransferReview(IEnumerable<string> requests) => catAccess != CatAccess.Dangerous ||
+        requests.Any(request => AssistantProjectCommand.UserRequestsConfirmation(request) ||
+            AssistantProjectCommand.UserRequestsFilePreview(request));
+
+    private Task SaveTransferEffect(AssistantJob job, TransferEffect effect, TransferEffectState state,
+        FileMoveIdentity? identity = null) =>
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (identity is not null)
+                effect.Identity = identity;
+            effect.State = state;
+            store.Save(job);
+        }).Task;
+
     private static void VerifyRequestedItems(string[] fileNames, string[] folderNames, string[] userMessages)
     {
         const RegexOptions options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
@@ -164,21 +216,43 @@ public partial class AssistantWindow
                 "Specify the exact file or folder names, or request all files."));
     }
 
-    private static string ResolveTransferFolder(string input, AssistantJob job, string[] userMessages)
+    private static string ResolveTransferFolder(string input, AssistantJob job, string[] userMessages,
+        bool allowNewProjectFolder = false, IEnumerable<string>? explicitlyNamedItems = null)
     {
         string folder = input.Trim();
+        string requested = string.Join("\n", userMessages);
+        if (folder.StartsWith("project/", StringComparison.OrdinalIgnoreCase) && job is { EditProject: true, EditablePath: { } root })
+        {
+            var parts = folder[8..].Split(['/', '\\']);
+            foreach (string part in parts)
+                AssistantFileTransfer.ValidateName(part);
+            string child = Path.GetFullPath(Path.Combine(root, Path.Combine(parts)));
+            EditableFile.RejectReparsePoints(root);
+            if (Directory.Exists(child) || allowNewProjectFolder)
+                return child;
+        }
+        const RegexOptions match = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
         string? known = folder.ToLowerInvariant() switch
         {
-            "downloads" => AssistantFileTransfer.DownloadsFolder(),
-            "desktop" => Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
-            "documents" => Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            "downloads" when Regex.IsMatch(requested, @"загруз|downloads?", match) => AssistantFileTransfer.DownloadsFolder(),
+            "desktop" when Regex.IsMatch(requested, @"рабоч\w*\s+стол|desktop", match) =>
+                Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+            "documents" when Regex.IsMatch(requested, @"документ|documents", match) =>
+                Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
             "project" when job.EditProject => job.EditablePath,
             _ => null
         };
-        if (known is null && (!Path.IsPathFullyQualified(folder) || !userMessages.Any(message =>
-            message.Replace('/', '\\').Contains(folder.Replace('/', '\\'), StringComparison.OrdinalIgnoreCase))))
-            throw new ArgumentException(L("Укажи существующую папку полным путём или назови системную папку.",
-                "Enter the full path of an existing folder or name a known Windows folder."));
+        bool UserSupplied(string path)
+        {
+            string value = Regex.Escape(Path.TrimEndingDirectorySeparator(path.Replace('/', '\\')));
+            return Regex.IsMatch(requested.Replace('/', '\\'),
+                $@"(?<![\p{{L}}\d._\\-]){value}\\?(?=$|\s*(?:[""`»]|[.!?,;](?:\s|$))|\s+(?:в|во|и|на|to|into|and|from|please)\b)",
+                match);
+        }
+        if (known is null && (!Path.IsPathFullyQualified(folder) || !UserSupplied(folder) &&
+            !(explicitlyNamedItems?.Any(name => UserSupplied(Path.Combine(folder, name))) ?? false)))
+            throw new ArgumentException(L("Уточни, какую папку использовать.",
+                "Specify the folder to use."));
         string path = known ?? folder;
         if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
             throw new DirectoryNotFoundException(L($"Папка недоступна: {folder}", $"Folder unavailable: {folder}"));
