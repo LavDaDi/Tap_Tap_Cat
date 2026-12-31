@@ -623,7 +623,9 @@ public partial class AssistantWindow : Window
             StopByRequest(text);
             return;
         }
-        bool newTransfer = IsFileTransferRequest(text);
+        bool newTransfer = IsFileTransferRequest(text) ||
+            selected is { FileTransferStart: null, FileReturnStart: null } transferJob &&
+            LastActiveTransfer(transferJob) is not null && ReadVersionRequest(text) is not null;
         bool returnTransfer = IsFileReturnRequest(text) || (!newTransfer && selected?.FileReturnStart is not null);
         if (text.Length > 0 && !newTransfer && !returnTransfer && !LocalRequests.IsReminderCancellation(text) &&
             selected is { ProjectCheckpoint: { } checkpoint, Status: not JobStatus.Uncertain } jobToClarify &&

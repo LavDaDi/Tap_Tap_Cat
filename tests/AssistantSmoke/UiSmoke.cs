@@ -192,6 +192,7 @@ internal static class UiSmoke
                     window = new AssistantWindow(store, runner, models, google, new AssistantVoice(root), hotkeys, pet.DisplayName);
                     window.Present();
                     await CheckReturnAfterRestartAsync(window, root, store, flexibleId);
+                    await CheckTransferContextAsync(window, root, store);
                     await CheckQueueAsync(window, root, store, runner);
                     CheckSemanticSearchWindow(window);
 
@@ -765,6 +766,51 @@ internal static class UiSmoke
             Console.WriteLine("PASS WPF persisted undo after restart with no model, collision protection and chat isolation");
         }
         finally { store.WriteSetting("model", model, secret: true); }
+    }
+
+    private static async Task CheckTransferContextAsync(AssistantWindow window, string root, AssistantStore store)
+    {
+        string source = Directory.CreateDirectory(Path.Combine(root, "related-source")).FullName;
+        string destination = Directory.CreateDirectory(Path.Combine(root, "related-project", "docs")).FullName;
+        foreach (string name in new[] { "report.pdf", "report.txt", "test-other.txt", "test-another.txt" })
+            File.WriteAllText(Path.Combine(source, name), name);
+        ((ComboBox)window.FindName("CatAccessPicker")).SelectedIndex = 1;
+        Click(window, "NewButton");
+        window.SetEditableFile(Path.GetDirectoryName(destination), project: true);
+        var jobs = (ListBox)window.FindName("Jobs");
+        var prompt = (TextBox)window.FindName("Prompt");
+        var send = (Button)window.FindName("SendButton");
+        async Task<AssistantJob> Send(string request)
+        {
+            prompt.Text = request;
+            Click(window, "SendButton");
+            await WaitForProjectAsync(() => send.IsEnabled);
+            return (AssistantJob)jobs.SelectedItem;
+        }
+
+        var job = await Send($"Move file report.pdf from \"{source}\" to \"{destination}\"");
+        await Send("а теперь ещё и тхт");
+        if (job.Status != JobStatus.Done || Directory.GetFiles(destination).Length != 2 ||
+            !File.Exists(Path.Combine(destination, "report.txt")) || !File.Exists(Path.Combine(source, "test-other.txt")))
+            throw new InvalidOperationException("The follow-up must retain the previous route and select only the same file's TXT version.");
+        await Send("Что и куда ты переносил?");
+        if (!job.Turns.Last().Text.Contains(Path.Combine(source, "report.pdf")) ||
+            !job.Turns.Last().Text.Contains(Path.Combine(destination, "report.txt")))
+            throw new InvalidOperationException("The chat must report completed transfers from its journal.");
+        await Send("отмена, назад верни");
+        if (!File.Exists(Path.Combine(source, "report.txt")) || File.Exists(Path.Combine(destination, "report.txt")) ||
+            !File.Exists(Path.Combine(destination, "report.pdf")))
+            throw new InvalidOperationException("A short undo must revert only the last transfer.");
+        await Send("а теперь скопируй тхт");
+        if (!File.Exists(Path.Combine(source, "report.txt")) || !File.Exists(Path.Combine(destination, "report.txt")))
+            throw new InvalidOperationException("A follow-up can explicitly change a move into a copy of the same subject.");
+
+        Click(window, "NewButton");
+        job = await Send($"Перенеси файл, текстовый вариант отчёта, из \"{source}\" в \"{destination}\"");
+        if (job.Status != JobStatus.Waiting || job.Transfers.Count != 0 ||
+            Directory.GetFiles(source, "test-*.txt").Length != 2)
+            throw new InvalidOperationException("A model's broad selection cannot authorize a mass transfer.");
+        Console.WriteLine("PASS WPF transfer follow-up keeps the file subject and route, blocks broad selection and supports undo");
     }
 
     private static async Task CheckFolderTransfersAsync(AssistantWindow window, string root, AssistantStore store)

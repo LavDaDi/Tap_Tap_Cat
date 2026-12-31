@@ -10,6 +10,9 @@ namespace TapTapCat;
 
 public partial class AssistantWindow
 {
+    private static readonly Regex CancelLastMove = new(
+        @"^(?:отмена[, ]+)?(?:назад верни|верни назад|верни обратно)(?:,? пожалуйста)?[.!?]?$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex ReturnRequest = new(
         @"^(?:(?:пожалуйста|давай|котик|please)[, ]+)*(?:(?:верни|возврати|вернуть)\b.*(?:обратно|назад|на (?:прежнее|исходное) место)|(?:верни|возврати)\s+(?:файл|папку|текстовый|тхт|пдф|txt|pdf)\b|(?:отмени|отменить)\s+(?:(?:этот|последний)\s+)?(?:перенос|перемещение)\b|undo\b|(?:move|put|bring)\b.*\bback\b)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline);
@@ -24,7 +27,7 @@ public partial class AssistantWindow
         "for an unqualified return, or just the IDs of files the user named. Never return other files.",
         ("effect_ids", "string[]"));
 
-    private static bool IsFileReturnRequest(string text) => ReturnRequest.IsMatch(text);
+    private static bool IsFileReturnRequest(string text) => CancelLastMove.IsMatch(text) || ReturnRequest.IsMatch(text);
 
     private static bool RecoverTransfer(AssistantJob job)
     {
@@ -129,7 +132,9 @@ public partial class AssistantWindow
             return;
         }
 
-        var selectedEffects = BareReturn.IsMatch(request.Trim()) ||
+        var selectedEffects = BareReturn.IsMatch(request.Trim()) || CancelLastMove.IsMatch(request.Trim()) ||
+            Regex.IsMatch(request.Split('\n')[^1].Trim(), @"^все файлы из последнего переноса[.!?]?$",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) ||
             (sourceJob != job && IsSimpleCrossChatReturn(request, sourceJob.Title)) ? moved : null;
         if (selectedEffects is null && options.Kind != ModelKind.None)
         {

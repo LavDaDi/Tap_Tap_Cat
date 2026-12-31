@@ -70,6 +70,19 @@ public partial class AssistantWindow
         int start = job.FileTransferStart ?? throw new InvalidOperationException("Missing transfer request.");
         var turns = job.Turns.Skip(start).Where(turn => turn.Role is "user" or "assistant").ToList();
         string[] userMessages = turns.Where(turn => turn.Role == "user").Select(turn => turn.Text).ToArray();
+        if (userMessages.Length == 1 && LastActiveTransfer(job) is not null &&
+            ReadVersionRequest(userMessages[0]) is { } extension)
+        {
+            var operation = Regex.Match(userMessages[0], @"\b(?:скопируй|перенеси|перемести)\b",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant).Value.ToLowerInvariant() switch
+            {
+                "скопируй" => "copy",
+                "перенеси" or "перемести" => "move",
+                _ => "same"
+            };
+            await TransferRelatedFileAsync(job, extension, cancellation, operation);
+            return;
+        }
         var local = LocalFileTransfer.Parse(userMessages[0], job.EditProject ? job.EditablePath : null);
         if (options.Kind != ModelKind.None)
         {
@@ -206,15 +219,19 @@ public partial class AssistantWindow
     private static void VerifyRequestedItems(string[] fileNames, string[] folderNames, string[] userMessages)
     {
         const RegexOptions options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
-        bool allFiles = fileNames is ["*"] && userMessages.Any(message =>
-            Regex.IsMatch(message, @"\b(?:все файлы|all (?:the )?files)\b", options));
+        bool allFiles = fileNames is ["*"] && ExplicitTransferBulk(userMessages) && userMessages.Any(message =>
+            Regex.IsMatch(message, @"\b(?:все файлы|all (?:the )?files)(?=\s+(?:из|в|from|to)\b|[.!?]?$)", options));
         var names = allFiles ? folderNames : fileNames.Concat(folderNames);
         if (fileNames.Length + folderNames.Length == 0 || names.Any(name => name == "*" || string.IsNullOrWhiteSpace(name) ||
-            !userMessages.Any(message => Regex.IsMatch(message,
-                $@"(?<![\p{{L}}\d._-]){Regex.Escape(name)}(?![\p{{L}}\d_-]|\.[\p{{L}}\d])", options))))
+            !IsExplicitTransferItem(name, userMessages)))
             throw new ArgumentException(L("Укажи точные имена файлов или папок, либо попроси взять все файлы.",
                 "Specify the exact file or folder names, or request all files."));
     }
+
+    private static bool IsExplicitTransferItem(string name, string[] userMessages) =>
+        userMessages.Any(message => Regex.IsMatch(message,
+            $@"(?<![\p{{L}}\d._-]){Regex.Escape(name)}(?![\p{{L}}\d_-]|\.[\p{{L}}\d])",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant));
 
     private static string ResolveTransferFolder(string input, AssistantJob job, string[] userMessages,
         bool allowNewProjectFolder = false, IEnumerable<string>? explicitlyNamedItems = null)

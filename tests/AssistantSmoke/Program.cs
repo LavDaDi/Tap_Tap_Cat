@@ -645,13 +645,31 @@ sealed class FakeApi(ModelKind provider) : HttpMessageHandler
             if (paths.Count < 2)
                 return GeminiReply(GeminiCall("answer_file_question", "clarify", new { text = "Where should I put the file?" }));
             string transferRequest = requests[0]!;
+            if (transferRequest.Contains("текстовый вариант отчёта", StringComparison.Ordinal))
+            {
+                string instructions = root.GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString()!;
+                const string marker = "Current application state (data): ";
+                using var state = JsonDocument.Parse(instructions[(instructions.IndexOf(marker, StringComparison.Ordinal) + marker.Length)..]);
+                var candidates = state.RootElement.GetProperty("savedCandidates");
+                if (candidates.ValueKind == JsonValueKind.Null)
+                    return GeminiReply(GeminiCall("find_transfer_items", "wide-search",
+                        new { folder = paths[0].Groups[1].Value, query = "test" }));
+                if (root.GetProperty("contents").GetArrayLength() > 3)
+                    return GeminiReply(GeminiCall("answer_file_question", "clarify-selection", new { text = "Какой отчёт взять?" }));
+                return GeminiReply(GeminiCall("transfer_found_items", "excessive-selection", new
+                {
+                    candidate_ids = candidates.EnumerateArray().Select(item => item.GetProperty("Id").GetString()).ToArray(),
+                    operation = "move", destination_folder = paths[1].Groups[1].Value, new_folder = ""
+                }));
+            }
             bool allFiles = transferRequest.Contains("все файлы", StringComparison.OrdinalIgnoreCase);
             bool wholeFolder = transferRequest.Contains("папку", StringComparison.OrdinalIgnoreCase);
             bool move = transferRequest.StartsWith("Move", StringComparison.Ordinal) ||
                 transferRequest.StartsWith("Перенести", StringComparison.Ordinal) ||
                 transferRequest.StartsWith("Перенеси", StringComparison.Ordinal);
             string[] fileNames = wholeFolder ? [] : allFiles ? ["*"] :
-                transferRequest.Contains("notes.csv", StringComparison.OrdinalIgnoreCase) ? ["report.txt", "notes.csv"] : ["report.txt"];
+                transferRequest.Contains("notes.csv", StringComparison.OrdinalIgnoreCase) ? ["report.txt", "notes.csv"] :
+                transferRequest.Contains("report.pdf", StringComparison.OrdinalIgnoreCase) ? ["report.pdf"] : ["report.txt"];
             string source = paths[0].Groups[1].Value;
             return GeminiReply(GeminiCall("propose_file_transfer", "transfer", new
             {
@@ -675,6 +693,8 @@ sealed class FakeApi(ModelKind provider) : HttpMessageHandler
             var history = root.GetProperty("contents");
             using var input = JsonDocument.Parse(history[0].GetProperty("parts")[0].GetProperty("text").GetString()!);
             string task = input.RootElement.GetProperty("request").GetString()!;
+            if (task == "Что и куда ты переносил?")
+                return GeminiReply(GeminiCall("handle_file_actions", "transfer-history", new { intent = "history" }));
             if (task is "Что теперь находится в папке с докой?" or "Так какой в итоге там набор?")
             {
                 if (task == "Так какой в итоге там набор?")
