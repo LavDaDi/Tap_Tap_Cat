@@ -81,6 +81,7 @@ internal sealed class AssistantJob : INotifyPropertyChanged
     public int? FileTransferStart { get; set; }
     public int? FileReturnStart { get; set; }
     public TransferDetails? LastTransfer { get; set; }
+    public string? InspectedProjectDirectory { get; set; }
     public List<TransferReceipt> Transfers { get; init; } = [];
     public TransferSearch? TransferSearch { get; set; }
 

@@ -80,6 +80,8 @@ internal sealed record ProjectChange(string RelativePath, string Path, ProjectCh
     }
 }
 
+internal sealed record ProjectDirectoryListing(string Path, string[] Folders, string[] Files, string[][] SameName, bool Limited);
+
 internal sealed class AssistantProject
 {
     private static readonly HashSet<string> ExcludedFolders = new(StringComparer.OrdinalIgnoreCase)
@@ -96,6 +98,7 @@ internal sealed class AssistantProject
         AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.System | FileAttributes.Hidden
     };
     private readonly Dictionary<string, string> files = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<string> fileNames = [];
     private readonly Dictionary<string, EditableFile> snapshots = new(StringComparer.OrdinalIgnoreCase);
     internal string Root { get; }
     internal bool IndexLimited { get; private set; }
@@ -120,7 +123,7 @@ internal sealed class AssistantProject
             foreach (string entry in Directory.EnumerateFileSystemEntries(directory, "*", Enumeration))
             {
                 cancellation.ThrowIfCancellationRequested();
-                if (++examined > 12000 || files.Count >= 3000)
+                if (++examined > 12000 || fileNames.Count >= 3000)
                 {
                     IndexLimited = true;
                     return;
@@ -136,8 +139,13 @@ internal sealed class AssistantProject
                     if (!ExcludedFolders.Contains(name))
                         directories.Enqueue(entry);
                 }
-                else if (Extensions.Contains(Path.GetExtension(name)) || name is "README" or "Makefile" or "Dockerfile")
-                    files.TryAdd(Path.GetRelativePath(Root, entry).Replace('\\', '/'), entry);
+                else
+                {
+                    string relative = Path.GetRelativePath(Root, entry).Replace('\\', '/');
+                    fileNames.Add(relative);
+                    if (Extensions.Contains(Path.GetExtension(name)) || name is "README" or "Makefile" or "Dockerfile")
+                        files.TryAdd(relative, entry);
+                }
             }
         }
     }
@@ -150,9 +158,47 @@ internal sealed class AssistantProject
 
     internal object Find(string query)
     {
-        var matches = files.Keys.Where(path => path.Contains(query, StringComparison.OrdinalIgnoreCase))
+        var matches = fileNames.Where(path => path.Contains(query.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase))
             .OrderBy(path => path, StringComparer.OrdinalIgnoreCase).Take(101).ToArray();
         return new { paths = matches.Take(100).ToArray(), limited = IndexLimited || matches.Length > 100 };
+    }
+
+    internal ProjectDirectoryListing ListDirectory(string relative, CancellationToken cancellation)
+    {
+        const int limit = 100;
+        relative = relative.Replace('\\', '/').TrimEnd('/');
+        if (relative is "" or ".")
+            relative = ".";
+        else
+            ValidateNewPath(relative, ProjectChangeKind.Directory);
+        string root = Path.TrimEndingDirectorySeparator(Root);
+        string path = Path.GetFullPath(Path.Combine(root, relative));
+        EditableFile.RejectReparsePoints(path);
+        for (string? parent = path; parent is not null && !string.Equals(parent, root, StringComparison.OrdinalIgnoreCase);
+             parent = Path.GetDirectoryName(parent))
+        {
+            if ((File.GetAttributes(parent) & (FileAttributes.Hidden | FileAttributes.System)) != 0)
+                throw new IOException(L("Папка скрыта или системная.", "The folder is hidden or system-managed."));
+        }
+        var entries = new List<(string Name, bool Folder)>();
+        var options = new EnumerationOptions { AttributesToSkip = Enumeration.AttributesToSkip };
+        foreach (string entry in Directory.EnumerateFileSystemEntries(path, "*", options))
+        {
+            cancellation.ThrowIfCancellationRequested();
+            string name = Path.GetFileName(entry);
+            if (name.StartsWith('.') || IsSensitive(name))
+                continue;
+            entries.Add((name, (File.GetAttributes(entry) & FileAttributes.Directory) != 0));
+            if (entries.Count > limit)
+                break;
+        }
+        var sorted = entries.Take(limit).OrderBy(entry => entry.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+        string[] names = sorted.Where(entry => !entry.Folder).Select(entry => entry.Name).ToArray();
+        var variants = names.GroupBy(Path.GetFileNameWithoutExtension, StringComparer.OrdinalIgnoreCase)
+            .Where(group => group.Select(Path.GetExtension).Distinct(StringComparer.OrdinalIgnoreCase).Skip(1).Any())
+            .Select(group => group.ToArray()).ToArray();
+        return new(relative, sorted.Where(entry => entry.Folder).Select(entry => entry.Name).ToArray(),
+            names, variants, entries.Count > limit);
     }
 
     internal object Search(string query, CancellationToken cancellation)
@@ -184,7 +230,9 @@ internal sealed class AssistantProject
     {
         string key = relative.Replace('\\', '/');
         if (!files.TryGetValue(key, out string? path))
-            throw new ArgumentException("Choose a relative file path returned by project search.");
+            throw new ArgumentException(fileNames.Contains(key, StringComparer.OrdinalIgnoreCase)
+                ? "This file format is listed in the project, but the project source reader cannot open it."
+                : "Choose a relative file path from the project.");
         var snapshot = EditableFile.Read(path);
         snapshots[key] = snapshot;
         return snapshot.Text;

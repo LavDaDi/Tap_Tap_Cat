@@ -147,6 +147,7 @@ internal static class UiSmoke
                     Console.WriteLine("PASS WPF separate cloud defaults and automatic Ollama model selection and connection");
                     await CheckFileEditAsync(window, root, store, chatApi);
                     await CheckProjectAsync(window, root, store);
+                    await CheckProjectInventoryAsync(window, root, store);
                     await CheckCreationAccessAsync(window, root, store);
                     await CheckCommandReviewAsync(window, root, store);
                     string interruptedId = await PauseProjectAsync(window, root, store);
@@ -1292,6 +1293,45 @@ internal static class UiSmoke
         {
             RoutedEvent = Keyboard.PreviewKeyDownEvent
         });
+
+    private static async Task CheckProjectInventoryAsync(AssistantWindow window, string root, AssistantStore store)
+    {
+        string project = Path.Combine(root, "inventory-project");
+        string docs = Directory.CreateDirectory(Path.Combine(project, "docs")).FullName;
+        Directory.CreateDirectory(Path.Combine(docs, "setup"));
+        File.WriteAllText(Path.Combine(docs, "Задание.txt"), "First version.");
+        store.WriteSetting("model", new ModelOptions(ModelKind.Gemini, "test-model", "test-key"), secret: true);
+        Click(window, "NewButton");
+        window.SetEditableFile(project, project: true);
+        async Task<string> Ask(string question)
+        {
+            ((TextBox)window.FindName("Prompt")).Text = question;
+            Click(window, "SendButton");
+            await WaitForProjectAsync(() => ((Button)window.FindName("SendButton")).IsEnabled);
+            return store.LoadJobs().First().Turns.Last().Text;
+        }
+
+        string first = await Ask("Что теперь находится в папке с докой?");
+        if (!first.Contains("Задание.txt") || !first.Contains("setup/") || first.Contains("Задание.pdf"))
+            throw new InvalidOperationException("The first folder inventory must show only the files and folders actually present.");
+
+        File.WriteAllText(Path.Combine(docs, "Задание.pdf"), "Binary format fixture; only the filename may be used.");
+        string updated = await Ask("Так какой в итоге там набор?");
+        if (!updated.Contains("Задание.pdf · Задание.txt") || !updated.Contains("setup/"))
+            throw new InvalidOperationException("A follow-up must show the live sibling formats and subfolder.");
+
+        var index = new AssistantProject(project, default);
+        string matches = System.Text.Json.JsonSerializer.Serialize(index.Find("docs/Задание"));
+        if (!matches.Contains(".pdf") || !matches.Contains(".txt"))
+            throw new InvalidOperationException("Filename search must include extensions outside the source reader.");
+        try
+        {
+            index.ListDirectory("../", default);
+            throw new InvalidOperationException("A folder listing must stay inside the selected project.");
+        }
+        catch (ArgumentException) { }
+        Console.WriteLine("PASS WPF project folder inventory refreshes from disk and groups PDF and TXT with the same base name");
+    }
 
     private static async Task CheckMinimizedProjectLookupAsync(AssistantWindow window, string root, AssistantStore store)
     {

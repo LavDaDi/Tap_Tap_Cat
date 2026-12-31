@@ -146,6 +146,7 @@ public partial class AssistantWindow
             filePreviews.Remove(job.Id);
             projectPreviews.Remove(job.Id);
             job.ProjectCheckpoint = null;
+            job.InspectedProjectDirectory = null;
             job.EditablePath = path;
             job.EditProject = project;
             job.FilePreferences = new();

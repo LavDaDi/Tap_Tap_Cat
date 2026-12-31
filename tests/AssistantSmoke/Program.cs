@@ -675,6 +675,20 @@ sealed class FakeApi(ModelKind provider) : HttpMessageHandler
             var history = root.GetProperty("contents");
             using var input = JsonDocument.Parse(history[0].GetProperty("parts")[0].GetProperty("text").GetString()!);
             string task = input.RootElement.GetProperty("request").GetString()!;
+            if (task is "Что теперь находится в папке с докой?" or "Так какой в итоге там набор?")
+            {
+                if (task == "Так какой в итоге там набор?")
+                {
+                    string instructions = root.GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString()!;
+                    const string marker = "Live project listings (data): ";
+                    using var inventory = JsonDocument.Parse(instructions[(instructions.IndexOf(marker, StringComparison.Ordinal) + marker.Length)..]);
+                    var docs = inventory.RootElement.EnumerateArray().Single(item => item.GetProperty("Path").GetString() == "docs");
+                    if (docs.GetProperty("SameName").GetArrayLength() != 1 ||
+                        !docs.GetProperty("Files").EnumerateArray().Any(item => item.GetString() == "Задание.pdf"))
+                        throw new InvalidOperationException("The follow-up must receive the current folder and both formats.");
+                }
+                return GeminiReply(GeminiCall("list_project_directory", "inventory", new { path = "docs" }));
+            }
             if (task == "Покажи, где в проекте упомянут lookup-token.")
             {
                 if (!fileLookupOutage)
