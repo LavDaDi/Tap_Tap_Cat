@@ -16,7 +16,7 @@ public partial class AssistantWindow
 
     private void InitializeCompletionNotifications()
     {
-        completedJobs.UnionWith(history.Where(job => job.Status == JobStatus.Done).Select(job => job.Id));
+        completedJobs.UnionWith(history.Where(job => IsCompletion(job.Status)).Select(job => job.Id));
         TaskbarItemInfo = new TaskbarItemInfo();
         Activated += (_, _) => MarkVisibleCompletionRead();
         StateChanged += (_, _) => MarkVisibleCompletionRead();
@@ -42,7 +42,7 @@ public partial class AssistantWindow
     {
         if (exiting)
             return;
-        if (job.Status != JobStatus.Done)
+        if (!IsCompletion(job.Status))
         {
             completedJobs.Remove(job.Id);
             return;
@@ -50,7 +50,7 @@ public partial class AssistantWindow
         if (!completedJobs.Add(job.Id))
             return;
 
-        if (IsAssistantOpen)
+        if (IsAssistantOpen && selected == job)
             return;
 
         job.UnreadCompletion = true;
@@ -60,6 +60,8 @@ public partial class AssistantWindow
     }
 
     internal bool IsAssistantOpen => IsVisible && WindowState != WindowState.Minimized;
+
+    private static bool IsCompletion(JobStatus status) => status is JobStatus.Done or JobStatus.Failed;
 
     private bool IsReadingChat => IsAssistantOpen && IsActive;
 

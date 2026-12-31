@@ -79,17 +79,18 @@ internal sealed class AssistantHost : IDisposable
     {
         window!.ShowUnreadCompletions();
         string id = job.Id;
-        notifyCompletion(job.Title, () => GetWindow().PresentJob(id));
+        string title = job.Status == JobStatus.Failed
+            ? AssistantWindow.L($"Ошибка в поручении «{job.Title}»", $"Task failed: {job.Title}") : job.Title;
+        notifyCompletion(title, () => GetWindow().PresentJob(id));
     }
 
     internal bool IsPaused => models.IsPaused;
 
     internal bool TryHandleOpenAssistantNotice(string text, bool completion)
     {
-        if (window is not { IsAssistantOpen: true } visible)
+        if (completion || window is not { IsAssistantOpen: true } visible)
             return false;
-        if (!completion)
-            visible.ShowDueReminders(text);
+        visible.ShowDueReminders(text);
         return true;
     }
 

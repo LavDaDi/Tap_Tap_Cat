@@ -528,7 +528,8 @@ sealed class FakeApi(ModelKind provider) : HttpMessageHandler
     public bool Uncertain;
     public bool Revoked;
     public bool CalendarCreate;
-    private bool recoveryOutageSent;
+    private int recoveryOutages;
+    private bool fileLookupOutage;
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
@@ -674,6 +675,19 @@ sealed class FakeApi(ModelKind provider) : HttpMessageHandler
             var history = root.GetProperty("contents");
             using var input = JsonDocument.Parse(history[0].GetProperty("parts")[0].GetProperty("text").GetString()!);
             string task = input.RootElement.GetProperty("request").GetString()!;
+            if (task == "Покажи, где в проекте упомянут lookup-token.")
+            {
+                if (!fileLookupOutage)
+                {
+                    fileLookupOutage = true;
+                    return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+                }
+                if (history.GetArrayLength() == 1)
+                    return GeminiReply(GeminiCall("search_project", "lookup", new { query = "lookup-token" }));
+                if (!body.Contains("lookup.md") || !body.Contains("lookup-token"))
+                    throw new InvalidOperationException("The answer must receive the real search result.");
+                return GeminiReply(new { text = "Нашёл упоминание в lookup.md, строка 2." });
+            }
             if (task.Contains("задание про сеть", StringComparison.Ordinal))
                 return GeminiReply(GeminiCall("handle_file_actions", "dispatch-transfer", new { intent = "transfer" }));
             if (task == "Текстовую верни, PDF пусть остаётся")
@@ -740,9 +754,9 @@ sealed class FakeApi(ModelKind provider) : HttpMessageHandler
                             ? "Recovered with both clarifications." : "Recovered.";
                         return GeminiReply(GeminiCall("finish_project_task", "done", new { outcome = "completed", summary }));
                     }
-                    if (history.GetArrayLength() > 1 && task.Contains("503", StringComparison.Ordinal) && !recoveryOutageSent)
+                    if (history.GetArrayLength() > 1 && task.Contains("503", StringComparison.Ordinal) && recoveryOutages < 3)
                     {
-                        recoveryOutageSent = true;
+                        recoveryOutages++;
                         return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
                     }
                     return GeminiReply(GeminiCall("run_project_command", "shell", new

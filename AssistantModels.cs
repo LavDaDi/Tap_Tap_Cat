@@ -140,7 +140,17 @@ internal sealed partial class AssistantModels(HttpClient http, Func<ulong>? avai
         if (options.Kind == ModelKind.OpenAI)
             return await OpenAIAsync(options, instructions, turns, tools, cancellation, requireTool);
         if (options.Kind == ModelKind.Gemini)
-            return await GeminiAsync(options, instructions, turns, tools, cancellation, requireTool);
+        {
+            for (int attempt = 0; ; attempt++)
+            {
+                try { return await GeminiAsync(options, instructions, turns, tools, cancellation, requireTool); }
+                catch (HttpRequestException error) when (attempt < 2 && error.StatusCode is
+                    HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout)
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(350 * (attempt + 1)), cancellation);
+                }
+            }
+        }
         throw new InvalidOperationException(L("Подключи модель в настройках помощника.", "Connect a model in the assistant settings."));
     }
 

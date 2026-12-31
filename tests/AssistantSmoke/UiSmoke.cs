@@ -197,6 +197,7 @@ internal static class UiSmoke
                     window.UpdateLayout();
                     SaveImage(window, (int)window.ActualWidth, (int)window.ActualHeight, "assistant-smoke-window.png");
                     CheckCompletionNotifications(window, store, pet);
+                    await CheckMinimizedProjectLookupAsync(window, root, store);
                     window.Exit();
                     cat.Close();
                     await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
@@ -1224,7 +1225,8 @@ internal static class UiSmoke
         if (progress.IsVisible || !File.Exists(marker) || completed.Status != JobStatus.Failed ||
             !completed.Steps.Any(step => step.StartsWith("Exit code: 0", StringComparison.Ordinal)))
             throw new InvalidOperationException("Progress and the saved command result must survive a model failure.");
-        Click(window, "ResumeButton");
+        prompt.Text = "Продолжай с сохранённого результата.";
+        Click(window, "SendButton");
         await WaitForProjectAsync(() => store.LoadJobs().First().Status == JobStatus.Done);
         if (File.ReadAllLines(marker).Single() != "ok")
             throw new InvalidOperationException("Resuming after a model failure must not execute a completed command again.");
@@ -1290,6 +1292,31 @@ internal static class UiSmoke
         {
             RoutedEvent = Keyboard.PreviewKeyDownEvent
         });
+
+    private static async Task CheckMinimizedProjectLookupAsync(AssistantWindow window, string root, AssistantStore store)
+    {
+        string project = Directory.CreateDirectory(Path.Combine(root, "lookup-project")).FullName;
+        File.WriteAllText(Path.Combine(project, "lookup.md"), "# Test\nlookup-token\n");
+        Click(window, "NewButton");
+        window.SetEditableFile(project, project: true);
+        var completions = new System.Collections.Generic.List<AssistantJob>();
+        window.JobCompleted += completions.Add;
+        try
+        {
+            ((TextBox)window.FindName("Prompt")).Text = "Покажи, где в проекте упомянут lookup-token.";
+            Click(window, "SendButton");
+            window.WindowState = WindowState.Minimized;
+            await WaitForProjectAsync(() => completions.Count == 1);
+            var job = store.LoadJobs().Single(item => item.Id == completions[0].Id);
+            if (!job.UnreadCompletion || job.Status != JobStatus.Done ||
+                job.Turns.Last().Text != "Нашёл упоминание в lookup.md, строка 2." ||
+                window.TaskbarItemInfo.Overlay is null)
+                throw new InvalidOperationException("A minimized task must retry a transient 503, search real files, show its answer and notify.");
+            window.PresentJob(job.Id);
+            Console.WriteLine("PASS WPF Gemini retries a transient outage, searches project files and notifies when minimized");
+        }
+        finally { window.JobCompleted -= completions.Add; }
+    }
 
     private static async Task WaitForProjectAsync(Func<bool> done)
     {
