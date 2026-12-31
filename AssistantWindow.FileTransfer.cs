@@ -10,6 +10,8 @@ using System.Threading.Tasks;
 
 namespace TapTapCat;
 
+internal sealed record TransferSelection(string Destination, bool Move, bool CreateDestination, TransferSearch Search);
+
 public partial class AssistantWindow
 {
     private const string TransferToolName = "propose_file_transfer";
@@ -40,6 +42,8 @@ public partial class AssistantWindow
         {
             job.FileTransferStart = job.Turns.Count;
             job.TransferSearch = null;
+            job.PendingTransferSelection = null;
+            job.RestoreFileLayout = false;
         }
         job.Turns.Add(new("user", request));
         SelectNewJob(job);
@@ -70,7 +74,18 @@ public partial class AssistantWindow
         int start = job.FileTransferStart ?? throw new InvalidOperationException("Missing transfer request.");
         var turns = job.Turns.Skip(start).Where(turn => turn.Role is "user" or "assistant").ToList();
         string[] userMessages = turns.Where(turn => turn.Role == "user").Select(turn => turn.Text).ToArray();
-        if (userMessages.Length == 1 && LastActiveTransfer(job) is not null &&
+        if (!job.RestoreFileLayout && userMessages.Length > 1 && job.PendingTransferSelection is { } pending &&
+            LocalFileTransfer.Choose(userMessages[^1], pending.Search.Candidates.Select(candidate => candidate.Name).ToArray()) is { } selected)
+        {
+            string chosenDestination = selected.Together
+                ? Path.Combine(pending.Destination, Path.GetFileNameWithoutExtension(selected.Files[0]))
+                : pending.Destination;
+            await ReviewAndExecuteTransferAsync(job, new(Guid.NewGuid().ToString("N"), TransferToolName, "{}"),
+                pending.Search.Source, chosenDestination, selected.Files, [], pending.Move, cancellation,
+                createDestination: selected.Together || pending.CreateDestination, selectedFormat: true);
+            return;
+        }
+        if (!job.RestoreFileLayout && userMessages.Length == 1 && LastActiveTransfer(job) is not null &&
             ReadVersionRequest(userMessages[0]) is { } extension)
         {
             var operation = Regex.Match(userMessages[0], @"\b(?:скопируй|перенеси|перемести)\b",
@@ -133,33 +148,94 @@ public partial class AssistantWindow
         }
         await ReviewAndExecuteTransferAsync(job, new(Guid.NewGuid().ToString("N"), TransferToolName, "{}"),
             Path.GetFullPath(local.Source), destination, choice.Files, [], local.Move, cancellation,
-            createDestination: !Directory.Exists(destination));
+            createDestination: !Directory.Exists(destination), selectedFormat: true);
     }
 
     private async Task ReviewAndExecuteTransferAsync(AssistantJob job, ToolCall call, string source, string destination,
-        string[] fileNames, string[] folderNames, bool move, CancellationToken cancellation, bool createDestination = false)
+        string[] fileNames, string[] folderNames, bool move, CancellationToken cancellation,
+        bool createDestination = false, bool selectedFormat = false)
+    {
+        var userMessages = job.Turns.Skip(job.FileTransferStart ?? job.Turns.FindLastIndex(turn => turn.Role == "user"))
+            .Where(turn => turn.Role == "user").Select(turn => turn.Text).ToArray();
+        if (fileNames is not ["*"])
+            TransferRequirements.From(userMessages).Verify([.. fileNames, .. folderNames], createDestination);
+        if (!selectedFormat && folderNames.Length == 0 && fileNames is [var name] && name != "*" &&
+            !IsExplicitTransferItem(name, userMessages))
+        {
+            var variants = await Task.Run(() => FindTransferVariants(source, name, cancellation), cancellation);
+            var choice = LocalFileTransfer.Choose(userMessages.LastOrDefault(), variants.Select(item => item.Name).ToArray());
+            if (variants.Length > 1 && (choice is null || !choice.Files.Contains(name, StringComparer.OrdinalIgnoreCase)))
+            {
+                var search = new TransferSearch(source, Path.GetFileNameWithoutExtension(name), variants);
+                job.TransferSearch = search;
+                job.PendingTransferSelection = new(destination, move, createDestination, search);
+                ReturnMessage(job, JobStatus.Waiting, L("Нашёл несколько форматов. Какой перенести или скопировать?",
+                    "I found multiple formats. Which one should I transfer?") + "\n\n" +
+                    string.Join("\n", variants.Select((item, index) => $"{index + 1}. {item.Name}")));
+                return;
+            }
+        }
+        await ExecuteTransferAsync(job, call, destination, move, cancellation,
+            () => AssistantFileTransferBatch.Prepare(source, fileNames, folderNames, destination, move, cancellation, createDestination));
+    }
+
+    private static TransferCandidate[] FindTransferVariants(string source, string name, CancellationToken cancellation)
+    {
+        AssistantFileTransfer.ValidateName(name);
+        EditableFile.RejectReparsePoints(source);
+        string stem = Path.GetFileNameWithoutExtension(name);
+        return Directory.EnumerateFiles(source, "*", new EnumerationOptions
+            {
+                AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.System | FileAttributes.Hidden
+            })
+            .Select(path =>
+            {
+                cancellation.ThrowIfCancellationRequested();
+                return Path.GetFileName(path);
+            })
+            .Where(candidate => Path.GetFileNameWithoutExtension(candidate).Equals(stem, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(candidate => candidate, StringComparer.OrdinalIgnoreCase)
+            .Take(40).Select(candidate => new TransferCandidate(Guid.NewGuid().ToString("N"), candidate, false)).ToArray();
+    }
+
+    private async Task ExecuteTransferAsync(AssistantJob job, ToolCall call, string destination, bool move,
+        CancellationToken cancellation, Func<AssistantFileTransferBatch> prepare, Func<string>? afterSuccess = null,
+        string[]? goalItems = null)
     {
         int requestIndex = job.Turns.FindLastIndex(turn => turn.Role == "user");
         var (batch, details) = await Task.Run(() =>
         {
-            var prepared = AssistantFileTransferBatch.Prepare(source, fileNames, folderNames, destination, move, cancellation, createDestination);
+            var prepared = prepare();
             return (prepared, prepared.Describe(requestIndex, destination));
         }, cancellation);
+        var requests = job.Turns.Skip(job.FileTransferStart ?? requestIndex)
+            .Where(turn => turn.Role == "user").Select(turn => turn.Text).ToArray();
+        var requirements = TransferRequirements.From(requests);
+        requirements.Verify(goalItems ?? batch.ItemNames, batch.CreatesFolder);
+        if (NamedTransferDestination(requests) is { Length: > 0 } namedDestination &&
+            !string.Equals(Path.TrimEndingDirectorySeparator(destination),
+                Path.TrimEndingDirectorySeparator(namedDestination), StringComparison.OrdinalIgnoreCase) &&
+            !(batch.CreatesFolder && string.Equals(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(destination)),
+                Path.TrimEndingDirectorySeparator(namedDestination), StringComparison.OrdinalIgnoreCase)))
+            throw new TransferPlanConflictException(L($"В запросе указана папка «{namedDestination}». Используй её как назначение.",
+                $"The request specifies “{namedDestination}”. Use that destination."));
         job.LastTransfer = details;
         string review = batch.Review;
-        var requests = job.Turns.Skip(job.FileTransferStart ?? requestIndex)
-            .Where(turn => turn.Role == "user").Select(turn => turn.Text);
         if (RequiresTransferReview(requests) &&
             !await ReviewProjectActionAsync(job, call with { Name = TransferToolName }, review, cancellation))
         {
             job.FileTransferStart = null;
             job.TransferSearch = null;
+            job.PendingTransferSelection = null;
+            job.RestoreFileLayout = false;
             return;
         }
 
         cancellation.ThrowIfCancellationRequested();
         job.FileTransferStart = null;
         job.TransferSearch = null;
+        job.PendingTransferSelection = null;
+        job.RestoreFileLayout = false;
         var receipt = batch.CreateReceipt(requestIndex);
         job.Transfers.Add(receipt);
         job.Status = JobStatus.Working;
@@ -174,11 +250,16 @@ public partial class AssistantWindow
             (completed, error) = await Task.Run(() => batch.ExecuteAsync(cancellation,
                 (index, identity) => SaveTransferEffect(job, receipt.Effects[index], TransferEffectState.Applying, identity),
                 index => SaveTransferEffect(job, receipt.Effects[index], TransferEffectState.Applied),
-                folder => Dispatcher.InvokeAsync(() =>
+                folder =>
                 {
-                    receipt.CreatedFolder = folder;
-                    store.Save(job);
-                }).Task));
+                    var created = Directory.GetCreationTimeUtc(folder);
+                    return Dispatcher.InvokeAsync(() =>
+                    {
+                        receipt.CreatedFolder = folder;
+                        receipt.CreatedFolderUtc = created;
+                        store.Save(job);
+                    }).Task;
+                }));
         }
         finally
         {
@@ -186,20 +267,21 @@ public partial class AssistantWindow
             foreach (var effect in receipt.Effects)
                 effect.Reconcile();
         }
+        string[] paths = receipt.Effects.Take(completed).Select(effect => effect.Destination).ToArray();
+        if (receipt.CreatedFolder is { } folder)
+            paths = [folder, .. paths];
         if (error is null)
         {
             string operation = move ? L("Перенос завершён.", "Move complete.") : L("Копирование завершено.", "Copy complete.");
-            job.Turns.Add(new("assistant", $"{operation} {batch.Scope}.\n\n{batch.DescribeCompleted(completed)}"));
-            job.Status = JobStatus.Done;
+            string note = afterSuccess is null ? "" : await Task.Run(afterSuccess);
+            ReturnMessage(job, JobStatus.Done, $"{operation} {batch.Scope}.{note}", paths);
             return;
         }
 
         bool stopped = error is OperationCanceledException;
         string reason = stopped ? L("Операция остановлена.", "Transfer stopped.") : error.Message;
         string progress = L($"Обработано позиций: {completed} из {batch.Count}.", $"Items transferred: {completed} of {batch.Count}.");
-        string paths = completed > 0 ? $"\n\n{batch.DescribeCompleted(completed)}" : "";
-        job.Turns.Add(new("assistant", $"{reason}\n\n{progress}{paths}"));
-        job.Status = stopped ? JobStatus.Stopped : JobStatus.Failed;
+        ReturnMessage(job, stopped ? JobStatus.Stopped : JobStatus.Failed, $"{reason}\n\n{progress}", paths);
     }
 
     private bool RequiresTransferReview(IEnumerable<string> requests) => catAccess != CatAccess.Dangerous ||

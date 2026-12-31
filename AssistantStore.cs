@@ -20,7 +20,7 @@ internal sealed record FileEditPreferences(bool AutoApply = true, bool CreateBac
 internal enum CatAccess { Careful, Dangerous }
 internal sealed record ChatTurn(string Role, string Text, ToolCall[]? Calls = null, string? CallId = null,
     JsonElement[]? OpenAIItems = null, JsonElement[]? GeminiParts = null, string? GeminiModel = null,
-    SavedFileEdit? FileEdit = null);
+    SavedFileEdit? FileEdit = null, string[]? TransferPaths = null);
 internal sealed record Reminder(string Id, string Title, DateTimeOffset Due, string? JobId);
 internal enum ReminderCancellation { Cancelled, AlreadyNotified, NotActive }
 
@@ -84,6 +84,9 @@ internal sealed class AssistantJob : INotifyPropertyChanged
     public string? InspectedProjectDirectory { get; set; }
     public List<TransferReceipt> Transfers { get; init; } = [];
     public TransferSearch? TransferSearch { get; set; }
+    public TransferSelection? PendingTransferSelection { get; set; }
+    public bool RestoreFileLayout { get; set; }
+    public TransferObservations? ObservedTransferFiles { get; set; }
 
     internal void AddStep(string text)
     {

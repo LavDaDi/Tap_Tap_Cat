@@ -18,6 +18,16 @@ public partial class AssistantWindow
         "Use this for contextual requests like 'and the text version too'. Use operation 'same' by default, or 'move' or 'copy' " +
         "when the user explicitly changes the operation. Never search a whole folder by extension for such requests.",
         ("extension", "string"), ("operation", "string"));
+    private static readonly ModelTool InspectRelatedVersion = ModelTool.Create("inspect_related_version",
+        "Check whether a sibling format of the recent file subject exists in its original or current folder. " +
+        "Use for mentions or questions about a format without an instruction to move or copy it.",
+        ("extension", "string"));
+    private static readonly ModelTool GroupRecordedFiles = ModelTool.Create("group_recorded_files",
+        "Put selected verified recent files into a newly created folder at the requested destination. " +
+        "Use their journal IDs, not old source paths. Use destination_folder 'original' when the user requests " +
+        "the shared original folder. For another destination use a project path, Windows folder alias, or user-supplied path. " +
+        "Use an empty new_folder to let the app name it. Use this instead of undo when the user asks to put files in a folder and take it back.",
+        ("file_ids", "string[]"), ("destination_folder", "string"), ("new_folder", "string"));
 
     private static string? ReadVersionRequest(string request)
     {
@@ -28,7 +38,7 @@ public partial class AssistantWindow
     private static string NormalizeTransferExtension(string format) => format.Trim().TrimStart('.').ToLowerInvariant() switch
     {
         "тхт" or "текстовый" or "текстовую" or "текстовая" => "txt",
-        "пдф" => "pdf",
+        "пдф" or "пдфник" => "pdf",
         var extension => extension
     };
 
@@ -57,6 +67,10 @@ public partial class AssistantWindow
         return "\nVerified transfer journal for this chat (historical data): " + JsonSerializer.Serialize(new
         {
             relatedSubject = subject is null ? null : new { subject.Source, subject.Destination },
+            recentFilesForGrouping = RecentRecordedFiles(job).Select(effect => new
+            {
+                id = effect.Id, original = effect.Original, current = effect.Current, observed = effect.Original is null
+            }),
             transfers = receipts.Select(receipt => new
             {
                 operation = receipt.Move ? "move" : "copy",
@@ -65,6 +79,29 @@ public partial class AssistantWindow
                     .Take(6).Select(effect => new { effect.Source, effect.Destination, returned = effect.State == TransferEffectState.Returned })
             })
         });
+    }
+
+    private async Task<ChatTurn> InspectRelatedFileAsync(AssistantJob job, string extension, CancellationToken cancellation)
+    {
+        extension = NormalizeTransferExtension(extension);
+        var subject = RelatedTransferSubject(job);
+        if (subject is null || !Regex.IsMatch(extension, @"\A[a-z][a-z\d]{1,7}\z", RegexOptions.CultureInvariant))
+        {
+            return new("assistant", L("Уточни, другой формат какого файла нужно проверить.",
+                "Which file should I check for another format?"));
+        }
+
+        var known = RecentRecordedFiles(job).Where(file => Path.GetExtension(file.Current)
+            .Equals("." + extension, StringComparison.OrdinalIgnoreCase)).Select(file => file.Current).ToArray();
+        var paths = await Task.Run(() => new[] { subject.Source, subject.Destination }
+            .Select(path => Path.ChangeExtension(path, extension)).Concat(known)
+            .Distinct(StringComparer.OrdinalIgnoreCase).Where(File.Exists).ToArray(), cancellation);
+        string name = Path.GetFileName(Path.ChangeExtension(subject.Source, extension));
+        await RefreshTransferObservationsAsync(job, cancellation, paths);
+        return new("assistant", paths.Length == 0
+            ? L($"Файл «{name}» не найден ни в исходной папке, ни в папке назначения.",
+                $"“{name}” was not found in either the original or destination folder.")
+            : L($"Да, нашёл «{name}».", $"I found “{name}”."), TransferPaths: paths);
     }
 
     private async Task TransferRelatedFileAsync(AssistantJob job, string extension, CancellationToken cancellation,
@@ -78,12 +115,15 @@ public partial class AssistantWindow
                 "Which file should I find another format of?"));
             return;
         }
-        string source = Path.ChangeExtension(subject.Source, extension);
+        var other = RecentRecordedFiles(job).FirstOrDefault(file => Path.GetExtension(file.Current)
+            .Equals("." + extension, StringComparison.OrdinalIgnoreCase));
+        string source = other?.Current ?? Path.ChangeExtension(subject.Source, extension);
         string destination = Path.ChangeExtension(subject.Destination, extension);
         if (File.Exists(destination))
         {
+            await RefreshTransferObservationsAsync(job, cancellation, [destination]);
             ReturnMessage(job, JobStatus.Done, L($"Файл «{Path.GetFileName(destination)}» уже находится в папке назначения.",
-                $"“{Path.GetFileName(destination)}” is already in the destination folder."));
+                $"“{Path.GetFileName(destination)}” is already in the destination folder."), [destination]);
             job.FileTransferStart = null;
             job.TransferSearch = null;
             return;
@@ -96,14 +136,6 @@ public partial class AssistantWindow
         }
 
         string targetFolder = Path.GetDirectoryName(destination)!;
-        if (job is { EditProject: true, EditablePath: { } project } &&
-            !IsInTransferProject(project, targetFolder))
-        {
-            ReturnMessage(job, JobStatus.Waiting, L($"Предыдущая папка назначения — {targetFolder}. Уточни, куда положить файл.",
-                $"The previous destination was {targetFolder}. Where should I put the file?"));
-            return;
-        }
-
         bool move = operation switch
         {
             "same" => LastActiveTransfer(job)!.Move,
@@ -111,14 +143,13 @@ public partial class AssistantWindow
             "copy" => false,
             _ => throw new ArgumentException(L("Укажи копирование или перенос.", "Specify copy or move."))
         };
-        await ReviewAndExecuteTransferAsync(job, new(Guid.NewGuid().ToString("N"), TransferToolName, "{}"),
-            Path.GetDirectoryName(source)!, targetFolder, [Path.GetFileName(source)], [], move, cancellation);
-    }
-
-    private static bool IsInTransferProject(string project, string path)
-    {
-        string relative = Path.GetRelativePath(project, path);
-        return !Path.IsPathRooted(relative) && relative.Split(Path.DirectorySeparatorChar)[0] != "..";
+        var call = new ToolCall(Guid.NewGuid().ToString("N"), TransferToolName, "{}");
+        if (other is not null)
+            await ExecuteTransferAsync(job, call, targetFolder, move, cancellation,
+                () => AssistantFileTransferBatch.PrepareRecorded([new(other, targetFolder)], move, null, cancellation));
+        else
+            await ReviewAndExecuteTransferAsync(job, call, Path.GetDirectoryName(source)!, targetFolder,
+                [Path.GetFileName(source)], [], move, cancellation, selectedFormat: true);
     }
 
     private static void ShowTransferHistory(AssistantJob job)

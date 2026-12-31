@@ -536,7 +536,7 @@
                                             </StackPanel>
                                             <TextBox x:Name="UserText" Visibility="Collapsed" Text="{Binding Text, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap"
                                                      Padding="0" BorderThickness="0" Background="Transparent" />
-                                            <local:ChatMarkdown x:Name="AssistantText" Markdown="{Binding Text}" />
+                                            <local:ChatMarkdown x:Name="AssistantText" Markdown="{Binding Text}" TransferPaths="{Binding TransferPaths}" />
                                         </StackPanel>
                                         <Expander x:Name="AppliedEdit" ToolTip="{Binding FileEdit.Path}">
                                             <Expander.Header>

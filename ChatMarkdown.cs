@@ -1,19 +1,27 @@
 using System;
+using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Documents;
+using System.Windows.Input;
 using System.Windows.Media;
 
 namespace TapTapCat;
 
 public sealed class ChatMarkdown : RichTextBox
 {
+    private readonly Action<string> copyPath;
     public static readonly DependencyProperty MarkdownProperty = DependencyProperty.Register(
         nameof(Markdown), typeof(string), typeof(ChatMarkdown),
-        new PropertyMetadata("", (target, change) => ((ChatMarkdown)target).Render((string?)change.NewValue ?? "")));
+        new PropertyMetadata("", RefreshDocument));
+    public static readonly DependencyProperty TransferPathsProperty = DependencyProperty.Register(
+        nameof(TransferPaths), typeof(IReadOnlyList<string>), typeof(ChatMarkdown), new PropertyMetadata(null, RefreshDocument));
 
     private static readonly FontFamily CodeFont = new("Consolas");
     private static readonly Regex Fence = new(@"^ {0,3}(?<marker>`{3,}|~{3,})(?<language>.*)$");
@@ -25,13 +33,26 @@ public sealed class ChatMarkdown : RichTextBox
 
     public string Markdown
     {
-        get => (string)GetValue(MarkdownProperty);
+        get => (string?)GetValue(MarkdownProperty) ?? "";
         set => SetValue(MarkdownProperty, value);
     }
 
-    public ChatMarkdown()
+    public IReadOnlyList<string>? TransferPaths
     {
+        get => (IReadOnlyList<string>?)GetValue(TransferPathsProperty);
+        set => SetValue(TransferPathsProperty, value);
+    }
+
+    private static void RefreshDocument(DependencyObject target, DependencyPropertyChangedEventArgs change) =>
+        ((ChatMarkdown)target).Render();
+
+    public ChatMarkdown() : this(Clipboard.SetText) { }
+
+    internal ChatMarkdown(Action<string> copyPath)
+    {
+        this.copyPath = copyPath;
         IsReadOnly = true;
+        IsDocumentEnabled = true;
         BorderThickness = new Thickness(0);
         Padding = new Thickness(0);
         Background = Brushes.Transparent;
@@ -39,11 +60,12 @@ public sealed class ChatMarkdown : RichTextBox
         VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
     }
 
-    private void Render(string markdown)
+    private void Render()
     {
         var document = new FlowDocument { PagePadding = new Thickness(0), LineHeight = 19 };
         document.SetBinding(TextElement.ForegroundProperty, new Binding(nameof(Foreground)) { Source = this });
-        string[] lines = markdown.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+        var paths = TransferPaths?.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        string[] lines = Markdown.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
         Paragraph? prose = null;
         for (int i = 0; i < lines.Length; i++)
         {
@@ -71,6 +93,21 @@ public sealed class ChatMarkdown : RichTextBox
             }
             if (string.IsNullOrWhiteSpace(line))
             {
+                prose = null;
+                continue;
+            }
+            if (paths is not null && line.StartsWith("• ", StringComparison.Ordinal) && paths.Contains(line[2..]))
+            {
+                string path = line[2..];
+                int depth = 0;
+                for (string? parent = Path.GetDirectoryName(path); parent is not null && paths.Contains(parent) && depth < 8;
+                     parent = Path.GetDirectoryName(parent))
+                    depth++;
+                var paragraph = NewParagraph();
+                paragraph.Margin = new Thickness(depth * 18, 0, 0, 2);
+                paragraph.Inlines.Add(new Run("• "));
+                paragraph.Inlines.Add(CreatePathLink(path));
+                document.Blocks.Add(paragraph);
                 prose = null;
                 continue;
             }
@@ -108,6 +145,34 @@ public sealed class ChatMarkdown : RichTextBox
         if (document.Blocks.LastBlock is Paragraph last)
             last.Margin = new Thickness(last.Margin.Left, last.Margin.Top, last.Margin.Right, 0);
         Document = document;
+    }
+
+    private Hyperlink CreatePathLink(string path)
+    {
+        string label = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
+        var tooltip = new TextBlock { Text = path, TextWrapping = TextWrapping.Wrap, MaxWidth = 480 };
+        var link = new Hyperlink(new Run(label.Length == 0 ? path : label))
+        {
+            Cursor = Cursors.Hand,
+            Focusable = true,
+            ToolTip = tooltip
+        };
+        link.SetResourceReference(TextElement.ForegroundProperty, "Plum");
+        ToolTipService.SetInitialShowDelay(link, 300);
+        AutomationProperties.SetHelpText(link, AssistantWindow.L("Скопировать полный путь", "Copy full path") + "\n" + path);
+        link.Click += (_, _) =>
+        {
+            try
+            {
+                copyPath(path);
+                tooltip.Text = path + "\n" + AssistantWindow.L("Путь скопирован", "Path copied");
+            }
+            catch (Exception error) when (error is ExternalException or UnauthorizedAccessException)
+            {
+                tooltip.Text = path + "\n" + AssistantWindow.L("Буфер обмена занят", "Clipboard is busy");
+            }
+        };
+        return link;
     }
 
     private static Paragraph NewParagraph() => new() { Margin = new Thickness(0, 0, 0, 8) };

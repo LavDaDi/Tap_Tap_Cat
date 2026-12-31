@@ -29,7 +29,8 @@ internal interface IAssistantTransferEntry
     Task ExecuteAsync(CancellationToken cancellation);
 }
 
-internal sealed record AssistantFileTransfer(string Source, string Destination, bool Move, long Length, DateTime Modified)
+internal sealed record AssistantFileTransfer(string Source, string Destination, bool Move, long Length, DateTime Modified,
+    FileMoveIdentity? ExpectedIdentity = null)
     : IAssistantTransferEntry
 {
     internal static AssistantFileTransfer Prepare(string sourceFolder, string fileName, string destinationFolder, bool move,
@@ -58,7 +59,8 @@ internal sealed record AssistantFileTransfer(string Source, string Destination, 
     {
         EditableFile.RejectReparsePoints(Source);
         var current = new FileInfo(Source);
-        if ((current.Attributes & FileAttributes.Directory) != 0 || current.Length != Length || current.LastWriteTimeUtc != Modified)
+        if ((current.Attributes & FileAttributes.Directory) != 0 || current.Length != Length || current.LastWriteTimeUtc != Modified ||
+            ExpectedIdentity is not null && !ExpectedIdentity.Matches(Source))
             throw SourceChanged();
     }
 
@@ -133,6 +135,8 @@ internal sealed class AssistantFileTransferBatch
     private int FileCount { get; }
     private int FolderCount => Count - FileCount;
     internal int Count => entries.Length;
+    internal bool CreatesFolder => newFolder is not null;
+    internal string[] ItemNames => entries.Select(entry => Path.GetFileName(entry.Source)).ToArray();
     internal TransferReceipt CreateReceipt(int requestIndex) => new(requestIndex, move,
         entries.Select(entry => new TransferEffect(Guid.NewGuid().ToString("N"),
             entry.Source, entry.Destination, entry is AssistantFolderTransfer)).ToArray(), newFolder);
@@ -192,6 +196,29 @@ internal sealed class AssistantFileTransferBatch
         if (entries.Count == 0)
             throw new IOException(L("В исходной папке нет файлов для операции.", "There are no files to transfer."));
         return new(entries.ToArray(), fileCount, move, createDestination ? destination : null);
+    }
+
+    internal static AssistantFileTransferBatch PrepareRecorded(RecordedFilePlacement[] placements, bool move,
+        string? newFolder, CancellationToken cancellation)
+    {
+        var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var entries = new List<IAssistantTransferEntry>();
+        foreach (var placement in placements)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            var file = placement.File;
+            if (!file.Identity.Matches(file.Current))
+                throw new IOException(L($"Файл изменился или больше не находится по сохранённому пути: {file.Current}",
+                    $"The file changed or is no longer at the recorded location: {file.Current}"));
+            if (newFolder is not null)
+                AssistantFileTransfer.CheckDestination(FirstMissingFolder(newFolder), file.Current, move);
+            var prepared = AssistantFileTransfer.Prepare(Path.GetDirectoryName(file.Current)!, Path.GetFileName(file.Current),
+                placement.Folder, move, newFolder is not null) with { ExpectedIdentity = file.Identity };
+            if (!targets.Add(prepared.Destination))
+                throw DuplicateName(Path.GetFileName(file.Current));
+            entries.Add(prepared);
+        }
+        return new(entries.ToArray(), entries.Count, move, newFolder);
     }
 
     private static IOException DuplicateName(string name) =>
@@ -268,9 +295,6 @@ internal sealed class AssistantFileTransferBatch
             return (completed, error);
         }
     }
-
-    internal string DescribeCompleted(int count) =>
-        string.Join("\n", entries.Take(count).Select(entry => $"• {entry.Destination}"));
 
     internal TransferDetails Describe(int requestIndex, string destinationFolder)
     {

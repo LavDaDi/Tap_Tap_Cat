@@ -515,6 +515,15 @@ internal static class UiSmoke
         await WaitForProjectAsync(() => send.IsEnabled);
         if (File.Exists(original) || File.ReadAllText(movedFile) != "report content")
             throw new InvalidOperationException("Moving must transfer the original to the destination.");
+        window.UpdateLayout();
+        var transcript = (ItemsControl)window.FindName("Transcript");
+        var resultLine = transcript.Items.OfType<AssistantWindow.ChatLine>()
+            .Single(line => line.TransferPaths?.Contains(movedFile) == true);
+        if (transcript.ItemContainerGenerator.ContainerFromItem(resultLine) is not ContentPresenter resultPresenter ||
+            transcript.ItemTemplate.FindName("AssistantText", resultPresenter) is not ChatMarkdown resultMarkdown ||
+            ResultLinks(resultMarkdown).SingleOrDefault() is not { ToolTip: TextBlock movedTip } movedLink ||
+            movedTip.Text != movedFile || new TextRange(movedLink.ContentStart, movedLink.ContentEnd).Text != "report.txt")
+            throw new InvalidOperationException("The transfer result must bind a short filename link with the full destination path.");
         Console.WriteLine("PASS WPF cross-folder copy and move, clarification, preview and collision protection");
 
         string batchSource = Path.Combine(root, "batch-source");
@@ -789,6 +798,11 @@ internal static class UiSmoke
         }
 
         var job = await Send($"Move file report.pdf from \"{source}\" to \"{destination}\"");
+        await Send("там ещё тхт есть");
+        if (job.Status != JobStatus.Done || job.Transfers.Count != 1 ||
+            job.Turns.Last().TransferPaths is not [var txtPath] || txtPath != Path.Combine(source, "report.txt") ||
+            File.Exists(Path.Combine(destination, "report.txt")))
+            throw new InvalidOperationException("A format mention should verify the existing TXT without moving it.");
         await Send("а теперь ещё и тхт");
         if (job.Status != JobStatus.Done || Directory.GetFiles(destination).Length != 2 ||
             !File.Exists(Path.Combine(destination, "report.txt")) || !File.Exists(Path.Combine(source, "test-other.txt")))
@@ -810,6 +824,69 @@ internal static class UiSmoke
         if (job.Status != JobStatus.Waiting || job.Transfers.Count != 0 ||
             Directory.GetFiles(source, "test-*.txt").Length != 2)
             throw new InvalidOperationException("A model's broad selection cannot authorize a mass transfer.");
+
+        string groupSource = Directory.CreateDirectory(Path.Combine(root, "group-context-source")).FullName;
+        string groupProject = Directory.CreateDirectory(Path.Combine(root, "group-context-project")).FullName;
+        string groupDocs = Directory.CreateDirectory(Path.Combine(groupProject, "docs")).FullName;
+        File.WriteAllText(Path.Combine(groupSource, "report.pdf"), "pdf");
+        File.WriteAllText(Path.Combine(groupSource, "report.txt"), "txt");
+        File.WriteAllText(Path.Combine(groupDocs, "unrelated.txt"), "keep");
+        Click(window, "NewButton");
+        window.SetEditableFile(groupProject, project: true);
+        job = await Send($"Перенеси файл report из \"{groupSource}\" в \"{groupDocs}\"");
+        if (job.Status != JobStatus.Waiting || job.Transfers.Count != 0 ||
+            !job.Turns.Last().Text.Contains("report.pdf") || !job.Turns.Last().Text.Contains("report.txt"))
+            throw new InvalidOperationException("A provider cannot choose PDF when the user gave an extensionless name with two formats.");
+        await Send("тхт");
+        if (!File.Exists(Path.Combine(groupDocs, "report.txt")) || File.Exists(Path.Combine(groupDocs, "report.pdf")))
+            throw new InvalidOperationException("The user's format clarification must select only TXT.");
+        await Send("и пдф");
+        await Send("Отлично, теперь создай папку, положи эти два файла туда и перенеси обратно в исходную папку");
+        string group = Path.Combine(groupSource, "report");
+        if (job.Status != JobStatus.Done || job.Transfers.Last().Effects.Length != 2 ||
+            job.Turns.Last().TransferPaths?.FirstOrDefault() != group ||
+            File.ReadAllText(Path.Combine(group, "report.pdf")) != "pdf" ||
+            File.ReadAllText(Path.Combine(group, "report.txt")) != "txt" ||
+            Directory.GetFiles(groupDocs).Single() != Path.Combine(groupDocs, "unrelated.txt"))
+            throw new InvalidOperationException("A compound follow-up must group only the actual recent files at their original location.");
+        var groupedView = new ChatMarkdown { Markdown = job.Turns.Last().Text, TransferPaths = job.Turns.Last().TransferPaths };
+        var linkedBlocks = groupedView.Document.Blocks.OfType<Paragraph>()
+            .Where(block => block.Inlines.OfType<Hyperlink>().Any()).ToArray();
+        if (linkedBlocks.Length != 3 || linkedBlocks[0].Margin.Left >= linkedBlocks[1].Margin.Left ||
+            linkedBlocks[2].Margin.Left != linkedBlocks[1].Margin.Left)
+            throw new InvalidOperationException("The result must render files nested under the created folder.");
+        await Send($"теперь верни всё как было, положи два файла прямо в \"{groupSource}\"");
+        if (job.Status != JobStatus.Done || Directory.Exists(group) ||
+            File.ReadAllText(Path.Combine(groupSource, "report.pdf")) != "pdf" ||
+            File.ReadAllText(Path.Combine(groupSource, "report.txt")) != "txt" ||
+            Directory.GetFiles(groupDocs).Single() != Path.Combine(groupDocs, "unrelated.txt"))
+            throw new InvalidOperationException("Restoring the original layout must skip the intermediate project folder and remove the empty group.");
+        await Send("и пдф");
+        if (job.Status != JobStatus.Done || !File.Exists(Path.Combine(groupSource, "report.pdf")))
+            throw new InvalidOperationException("A repeated format request must recognize the file already at its intended destination.");
+
+        string observedSource = Directory.CreateDirectory(Path.Combine(root, "observed-source")).FullName;
+        string observedProject = Directory.CreateDirectory(Path.Combine(root, "observed-project")).FullName;
+        string observedDocs = Directory.CreateDirectory(Path.Combine(observedProject, "docs")).FullName;
+        File.WriteAllText(Path.Combine(observedSource, "report.txt"), "new text");
+        File.WriteAllText(Path.Combine(observedDocs, "report.pdf"), "existing PDF");
+        File.WriteAllText(Path.Combine(observedDocs, "unrelated.txt"), "keep");
+        Click(window, "NewButton");
+        window.SetEditableFile(observedProject, project: true);
+        job = await Send($"Move file report.txt from \"{observedSource}\" to \"{observedDocs}\"");
+        await Send("и пдф");
+        if (job.Transfers.Count != 1 || job.ObservedTransferFiles?.Files.Any(item =>
+                item.Current == Path.Combine(observedDocs, "report.pdf") && item.Original is null) != true)
+            throw new InvalidOperationException("The already present PDF must be observed without recording it as a transfer.");
+        await Send($"Создай папку для этих двух файлов, тхт и пдф, и перенеси в \"{observedSource}\"");
+        string observedGroup = Path.Combine(observedSource, "report");
+        if (job.Status != JobStatus.Done || job.Transfers.Count != 2 || job.Transfers.Last().Effects.Length != 2 ||
+            File.ReadAllText(Path.Combine(observedGroup, "report.pdf")) != "existing PDF" ||
+            File.ReadAllText(Path.Combine(observedGroup, "report.txt")) != "new text" ||
+            Directory.GetFiles(observedDocs).Single() != Path.Combine(observedDocs, "unrelated.txt") ||
+            File.Exists(Path.Combine(observedSource, "report.txt")))
+            throw new InvalidOperationException($"The app must reject the one-file plan and group both the moved TXT and observed PDF. " +
+                $"Actual result: {job.Status}, {job.Transfers.Count} transfers. {job.Turns.Last().Text}");
         Console.WriteLine("PASS WPF transfer follow-up keeps the file subject and route, blocks broad selection and supports undo");
     }
 
@@ -1414,7 +1491,8 @@ internal static class UiSmoke
 
     private static void CheckMarkdown()
     {
-        var view = new ChatMarkdown { Markdown =
+        string? copiedPath = null;
+        var view = new ChatMarkdown(path => copiedPath = path) { Markdown =
             "## Result\n**Done** with `main`. (7 \\\\% 2 \\neq 0; $2 \\cdot 2 \\le 7$).\n\n```cpp\n  int x = 1;\n  return x;\n```" };
         var blocks = view.Document.Blocks.OfType<Paragraph>().ToArray();
         if (blocks.Length != 3 || blocks[0].FontSize <= blocks[1].FontSize ||
@@ -1425,7 +1503,31 @@ internal static class UiSmoke
             !new TextRange(blocks[2].ContentStart, blocks[2].ContentEnd).Text.Contains("  return x;"))
             throw new InvalidOperationException("Markdown must render formatted prose and preserve code indentation.");
         Console.WriteLine("PASS WPF Markdown headings, emphasis, inline code and fenced code");
+
+        const string filePath = @"C:\Proof\Папка с пробелами\отчёт [1].txt";
+        const string folderPath = @"C:\Proof\Готовые папки\Архив";
+        string transfer = $"Перенос завершён.\n\n• {filePath}\n• {folderPath}";
+        view.Markdown = transfer;
+        if (ResultLinks(view).Length != 0)
+            throw new InvalidOperationException("Ordinary message text must not be interpreted as a transfer link.");
+        view.TransferPaths = AssistantWindow.LegacyTransferPaths(transfer);
+        var links = ResultLinks(view);
+        if (links.Length != 2 || !view.IsDocumentEnabled ||
+            new TextRange(links[0].ContentStart, links[0].ContentEnd).Text != "отчёт [1].txt" ||
+            new TextRange(links[1].ContentStart, links[1].ContentEnd).Text != "Архив" ||
+            links[0].ToolTip is not TextBlock { Text: filePath } ||
+            links[1].ToolTip is not TextBlock { Text: folderPath } ||
+            links.Any(link => link.NavigateUri is not null))
+            throw new InvalidOperationException("Transfer files and folders must show only their names and reveal exact paths on hover.");
+
+        links[0].RaiseEvent(new RoutedEventArgs(Hyperlink.ClickEvent));
+        if (copiedPath != filePath)
+            throw new InvalidOperationException("Clicking the path link must copy the complete Unicode path.");
+        Console.WriteLine("PASS WPF transfer path links display names and exact tooltips for current and saved messages");
     }
+
+    private static Hyperlink[] ResultLinks(ChatMarkdown view) =>
+        view.Document.Blocks.OfType<Paragraph>().SelectMany(block => block.Inlines.OfType<Hyperlink>()).ToArray();
 
     private static void Click(Window window, string name) =>
         ((Button)window.FindName(name)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

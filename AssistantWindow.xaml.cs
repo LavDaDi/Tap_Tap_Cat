@@ -18,7 +18,8 @@ namespace TapTapCat;
 
 public partial class AssistantWindow : Window
 {
-    internal sealed record ChatLine(string Author, string Text, bool IsUser, SavedFileEdit? FileEdit = null, string[]? Details = null)
+    internal sealed record ChatLine(string Author, string Text, bool IsUser, SavedFileEdit? FileEdit = null, string[]? Details = null,
+        string[]? TransferPaths = null)
     {
         public bool HasDetails => Details is not null;
         public string BackupDetails => FileEdit?.BackupPath is { } backup
@@ -451,8 +452,11 @@ public partial class AssistantWindow : Window
     }
 
     private static bool SameChatLine(ChatLine current, ChatLine next) =>
-        (current with { Details = null }) == (next with { Details = null }) &&
-        (current.Details == next.Details || current.Details is { } details && next.Details is { } updated && details.SequenceEqual(updated));
+        (current with { Details = null, TransferPaths = null }) == (next with { Details = null, TransferPaths = null }) &&
+        SameEntries(current.Details, next.Details) && SameEntries(current.TransferPaths, next.TransferPaths);
+
+    private static bool SameEntries(string[]? first, string[]? second) =>
+        first == second || first is not null && second is not null && first.SequenceEqual(second);
 
     private void PromptMouseWheel(object sender, MouseWheelEventArgs e)
     {
@@ -813,6 +817,8 @@ public partial class AssistantWindow : Window
         job.FileTransferStart = null;
         job.FileReturnStart = null;
         job.TransferSearch = null;
+        job.PendingTransferSelection = null;
+        job.RestoreFileLayout = false;
         projectPreviews.Remove(job.Id);
         filePreviews.Remove(job.Id);
         job.Turns.Add(new("user", text));

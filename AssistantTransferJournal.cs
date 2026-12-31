@@ -10,6 +10,7 @@ internal enum TransferEffectState { Planned, Applying, Applied, Returning, Retur
 internal sealed record TransferReceipt(int RequestIndex, bool Move, TransferEffect[] Effects, string? FolderToCreate = null)
 {
     public string? CreatedFolder { get; set; }
+    public DateTime? CreatedFolderUtc { get; set; }
 }
 
 internal sealed record TransferEffect(string Id, string Source, string Destination, bool IsFolder)

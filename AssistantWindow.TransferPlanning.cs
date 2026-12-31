@@ -14,12 +14,18 @@ internal sealed record TransferSearch(string Source, string Query, TransferCandi
 
 public partial class AssistantWindow
 {
-    internal static readonly ModelTool FileActionRoute = ModelTool.Create("handle_file_actions",
-        "Use this for the user's requests to find and move or copy existing files or folders, or return files " +
-        "to where this assistant previously moved them from. Use 'return' for an undo, 'history' to report what was moved or copied and where, " +
-        "and 'transfer' for a new transfer or a follow-up such as 'the text version too'. " +
-        "Do not replace an undo or transfer with project commands.",
-        ("intent", "string"));
+    internal static readonly ModelTool FileActionRoute = new("handle_file_actions",
+        "Use 'return' only to undo a move back to each original file location. Use 'history' to report previous transfers. " +
+        "Use 'transfer' to plan other file actions, including checking another format, moving or copying it, " +
+        "and grouping previously moved files in a folder, even when the new folder goes back to the original location. " +
+        "Do not replace these actions with project commands.",
+        JsonSerializer.SerializeToElement(new
+        {
+            type = "object",
+            properties = new { intent = new { type = "string", @enum = new[] { "transfer", "return", "history" } } },
+            required = new[] { "intent" },
+            additionalProperties = false
+        }));
 
     private static readonly ModelTool FindTransferItems = ModelTool.Create("find_transfer_items",
         "Find files or folders in the source requested by the user. Use a short search term from their description. " +
@@ -36,6 +42,12 @@ public partial class AssistantWindow
         "Use the latest request to change the selection, destination or operation as appropriate. Reuse earlier facts " +
         "and verified candidates when the user says 'both', 'that one', 'the text version', or similar. " +
         "A format in a follow-up refers to the same file subject, not every file with that extension. " +
+        "Use inspect_related_version to check whether the other format exists if the user mentions it without requesting a transfer. " +
+        "Use group_recorded_files for files referred to by their recent transfer history. Use their current locations and exact journal IDs. " +
+        "Use place_recorded_files for a destination correction, an explicitly specified final layout, or moving recorded files without a new group. " +
+        "A related file observed on disk is a valid current source even when the assistant did not transfer it. " +
+        "Keep the user's requested number of files, formats, and newly created folder through any clarifications. " +
+        "An explicit destination describes the desired final location. Do not send files to a previous intermediate folder or undo unrelated steps. " +
         "Use transfer_related_version with the verified journal subject when the original folders still apply. " +
         "Only select unrelated files together if the user names them or explicitly asks for a bulk transfer. " +
         "Search first when the exact names are unknown or the request refers to a file by description. " +
@@ -48,8 +60,12 @@ public partial class AssistantWindow
     private async Task ProcessModelTransferAsync(AssistantJob job, ModelOptions options, List<ChatTurn> turns,
         string[] userMessages, CancellationToken cancellation)
     {
-        ModelTool[] tools = [ProposeFileTransfer, FindTransferItems, TransferFoundItems, AnswerQuestion, TransferRelatedVersion];
-        string transferHistory = TransferHistoryContext(job);
+        ModelTool[] tools = job.RestoreFileLayout ? [PlaceRecordedFiles, AnswerQuestion] :
+            [ProposeFileTransfer, FindTransferItems, TransferFoundItems, AnswerQuestion, TransferRelatedVersion,
+                InspectRelatedVersion, GroupRecordedFiles, PlaceRecordedFiles];
+        await RefreshTransferObservationsAsync(job, cancellation);
+        var requirements = TransferRequirements.From(userMessages);
+        bool correctedQuestion = false;
         string Context() => "\nCurrent application state (data): " + JsonSerializer.Serialize(new
         {
             projectSelected = job.EditProject && job.EditablePath is not null,
@@ -58,7 +74,7 @@ public partial class AssistantWindow
         });
         for (int step = 0; step < 8; step++)
         {
-            var reply = await models.NextAsync(options, TransferInstructions + transferHistory + Context(), turns, tools, cancellation,
+            var reply = await models.NextAsync(options, TransferInstructions + TransferHistoryContext(job) + Context(), turns, tools, cancellation,
                 requireTool: true);
             cancellation.ThrowIfCancellationRequested();
             if (reply.Calls is not [{ } call])
@@ -79,14 +95,69 @@ public partial class AssistantWindow
             tool.Validate(args);
             if (tool == AnswerQuestion)
             {
+                var known = RecentRecordedFiles(job);
+                if (!correctedQuestion && requirements.NewFolder && requirements.Count is { } count && known.Length == count &&
+                    known.Select(file => Path.GetFileNameWithoutExtension(file.Current)).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1 &&
+                    NamedTransferDestination(userMessages) is not null)
+                {
+                    correctedQuestion = true;
+                    AddTransferFeedback(turns, reply, call, "Both files are available in the verified file context. " +
+                        "The user named the destination and requested a new folder. Use group_recorded_files with both IDs.");
+                    continue;
+                }
                 ReturnMessage(job, JobStatus.Waiting, args.GetProperty("text").GetString()!);
                 return;
             }
             if (tool == TransferRelatedVersion)
             {
+                if (requirements.Count > 1 || requirements.NewFolder)
+                {
+                    AddTransferFeedback(turns, reply, call, "Moving one related variant alone does not satisfy this task. " +
+                        "Use the known file IDs to carry out the whole request.");
+                    continue;
+                }
                 await TransferRelatedFileAsync(job, args.GetProperty("extension").GetString()!, cancellation,
                     args.GetProperty("operation").GetString()!);
                 return;
+            }
+            if (tool == InspectRelatedVersion)
+            {
+                var inspection = await InspectRelatedFileAsync(job, args.GetProperty("extension").GetString()!, cancellation);
+                if (requirements.Count > 1 || requirements.NewFolder)
+                {
+                    AddTransferFeedback(turns, reply, call, inspection.Text + " Continue the original operation using the updated file context.");
+                    continue;
+                }
+                job.FileTransferStart = null;
+                job.TransferSearch = null;
+                ReturnMessage(job, inspection.TransferPaths is null ? JobStatus.Waiting : JobStatus.Done,
+                    inspection.Text, inspection.TransferPaths);
+                return;
+            }
+            if (tool == GroupRecordedFiles || tool == PlaceRecordedFiles)
+            {
+                bool group = tool == GroupRecordedFiles;
+                try
+                {
+                    var recorded = RecentRecordedFiles(job);
+                    var selected = SelectRecordedFiles(recorded, ReadNames(args, "file_ids"), userMessages, group ? 2 : 1);
+                    var operation = group ? "move" : args.GetProperty("operation").GetString();
+                    if (operation is not ("move" or "copy") || job.RestoreFileLayout && operation != "move")
+                        throw new ArgumentException(L("Укажи перенос или копирование.", "Specify move or copy."));
+                    if (job.RestoreFileLayout && recorded.Length == 2 && selected.Length != 2 &&
+                        userMessages.Any(message => Regex.IsMatch(message, @"\b(?:вс[её]|оба|обе|два файла|both|everything)\b",
+                            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)))
+                        throw new ArgumentException(L("Для восстановления выбери оба файла.", "Select both files to restore their layout."));
+                    await ExecuteRecordedPlacementAsync(job, call, selected, args.GetProperty("destination_folder").GetString()!,
+                        userMessages, operation == "move", group, group ? args.GetProperty("new_folder").GetString()! : "", cancellation);
+                    return;
+                }
+                catch (ArgumentException error) when (!job.ExternalInProgress)
+                {
+                    turns.Add(reply);
+                    turns.Add(new("tool", error.Message, CallId: call.Id));
+                    continue;
+                }
             }
             if (tool == FindTransferItems)
             {
@@ -124,13 +195,22 @@ public partial class AssistantWindow
                 userMessages, allowNewProjectFolder: true);
             if (tool == TransferFoundItems)
             {
-                var search = job.TransferSearch ??
-                    throw new ArgumentException(L("Сначала нужно найти файлы.", "Find the files before transferring them."));
                 var ids = ReadNames(args, "candidate_ids");
+                if (job.TransferSearch is not { } search)
+                {
+                    turns.Add(reply);
+                    turns.Add(new("tool", "No current search candidates. If the user refers to the journaled files, use place_recorded_files " +
+                        "with their IDs. If they refer to new files, call find_transfer_items first.", CallId: call.Id));
+                    continue;
+                }
                 var candidates = search.Candidates.Where(item => ids.Contains(item.Id, StringComparer.Ordinal)).ToArray();
                 if (candidates.Length == 0 || ids.Length != candidates.Length)
-                    throw new ArgumentException(L("Выбранные объекты отсутствуют среди результатов поиска.",
-                        "The selected items are not among the search results."));
+                {
+                    turns.Add(reply);
+                    turns.Add(new("tool", "The IDs are not from this search. Use place_recorded_files for files from the journal, " +
+                        "or find_transfer_items for new files.", CallId: call.Id));
+                    continue;
+                }
                 if (!AllowsCandidateSelection(candidates, search.Candidates.Length, userMessages))
                 {
                     turns.Add(reply);
@@ -147,11 +227,19 @@ public partial class AssistantWindow
                         throw new IOException(L($"Папка для группы уже существует: {destination}",
                             $"The requested group folder already exists: {destination}"));
                 }
-                await ReviewAndExecuteTransferAsync(job, call, search.Source, destination,
-                    candidates.Where(item => !item.IsFolder).Select(item => item.Name).ToArray(),
-                    candidates.Where(item => item.IsFolder).Select(item => item.Name).ToArray(), move, cancellation,
-                    createDestination: !Directory.Exists(destination));
-                return;
+                try
+                {
+                    await ReviewAndExecuteTransferAsync(job, call, search.Source, destination,
+                        candidates.Where(item => !item.IsFolder).Select(item => item.Name).ToArray(),
+                        candidates.Where(item => item.IsFolder).Select(item => item.Name).ToArray(), move, cancellation,
+                        createDestination: !Directory.Exists(destination));
+                    return;
+                }
+                catch (TransferPlanConflictException error)
+                {
+                    AddTransferFeedback(turns, reply, call, error.Message);
+                    continue;
+                }
             }
             var files = ReadNames(args, "file_names");
             var folders = ReadNames(args, "folder_names");
@@ -168,12 +256,25 @@ public partial class AssistantWindow
                 AssistantFileTransfer.ValidateName(name);
             string directSource = ResolveTransferFolder(args.GetProperty("source_folder").GetString()!, job, userMessages,
                 explicitlyNamedItems: namedItems);
-            await ReviewAndExecuteTransferAsync(job, call, directSource, destination, files, folders, move, cancellation,
-                createDestination: !Directory.Exists(destination));
-            return;
+            try
+            {
+                await ReviewAndExecuteTransferAsync(job, call, directSource, destination, files, folders, move, cancellation,
+                    createDestination: !Directory.Exists(destination));
+                return;
+            }
+            catch (TransferPlanConflictException error)
+            {
+                AddTransferFeedback(turns, reply, call, error.Message);
+            }
         }
         ReturnMessage(job, JobStatus.Waiting, L("Уточни имя файла или папку, чтобы сузить поиск.",
             "Specify a file name or folder to narrow down the search."));
+    }
+
+    private static void AddTransferFeedback(List<ChatTurn> turns, ChatTurn reply, ToolCall call, string result)
+    {
+        turns.Add(reply);
+        turns.Add(new("tool", result, CallId: call.Id));
     }
 
     private static string[] ReadNames(JsonElement args, string name) =>
@@ -234,25 +335,24 @@ public partial class AssistantWindow
     {
         string request = job.Turns.Last(turn => turn.Role == "user").Text;
         job.ProjectCheckpoint = null;
+        intent = intent.Trim().ToLowerInvariant();
         if (intent == "return")
         {
             job.FileTransferStart = null;
             job.TransferSearch = null;
             await ProcessFileReturnAsync(job, options, request, cancellation);
-            job.FileReturnStart = job.Status == JobStatus.Waiting
+            job.FileReturnStart = job.Status == JobStatus.Waiting && !job.RestoreFileLayout
                 ? job.Turns.FindLastIndex(turn => turn.Role == "user") : null;
         }
         else if (intent == "history")
         {
             ShowTransferHistory(job);
         }
-        else if (intent == "transfer")
+        else
         {
             job.FileTransferStart ??= job.Turns.FindLastIndex(turn => turn.Role == "user");
             await ProcessFileTransferAsync(job, options, cancellation);
         }
-        else
-            throw new ArgumentException(L("Неизвестное файловое действие.", "Unknown file action."));
     }
 
     private Task RunChatJobAsync(AssistantJob job, ModelOptions options) =>

@@ -66,6 +66,7 @@ public partial class AssistantWindow
         job.ProjectCheckpoint = null;
         job.FileTransferStart = null;
         job.TransferSearch = null;
+        job.PendingTransferSelection = null;
         if (job.FileReturnStart is null || IsFileReturnRequest(request))
             job.FileReturnStart = job.Turns.Count;
         job.Turns.Add(new("user", request));
@@ -101,6 +102,15 @@ public partial class AssistantWindow
         {
             ReturnMessage(job, JobStatus.Waiting, L("Укажи точное название другого чата в кавычках.",
                 "Put the exact title of the other chat in quotes."));
+            return;
+        }
+
+        if (sourceJob == job && HasReturnLayoutGoal(request))
+        {
+            job.FileTransferStart = job.FileReturnStart ?? job.Turns.FindLastIndex(turn => turn.Role == "user");
+            job.FileReturnStart = null;
+            job.RestoreFileLayout = true;
+            await ProcessFileTransferAsync(job, options, cancellation);
             return;
         }
 
@@ -152,6 +162,11 @@ public partial class AssistantWindow
 
         await ReturnFilesAsync(job, sourceJob, request, selectedEffects, cancellation);
     }
+
+    private static bool HasReturnLayoutGoal(string request) =>
+        !BareReturn.IsMatch(request.Trim()) && Regex.IsMatch(request,
+            @"\b(?:как было|в (?:исходное состояние|загрузк\w*|документ\w*|(?:(?:исходн|прежн)\w*\s+)?(?:папк|каталог)\w*)|на рабочий стол|(?:to|into|in) (?:downloads|documents|the desktop|(?:the )?folder)|original layout)\b|[a-z]:[\\/]|\\\\",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static TransferEffect[]? SelectOfflineReturn(TransferEffect[] moved, string request)
     {
@@ -271,15 +286,14 @@ public partial class AssistantWindow
                 }
             }
             ReturnMessage(job, JobStatus.Done, L($"Возвращено файлов: {returned.Count}.",
-                $"Files returned: {returned.Count}.") + "\n\n" + string.Join("\n", returned.Select(path => $"• {path}")));
+                $"Files returned: {returned.Count}."), returned.ToArray());
         }
         catch (Exception error) when (returned.Count > 0 &&
             error is IOException or UnauthorizedAccessException or OperationCanceledException)
         {
             ReturnMessage(job, error is OperationCanceledException ? JobStatus.Stopped : JobStatus.Failed,
                 L($"Возвращено файлов: {returned.Count} из {effects.Length}. {error.Message}",
-                    $"Returned {returned.Count} of {effects.Length} files. {error.Message}") +
-                "\n\n" + string.Join("\n", returned.Select(path => $"• {path}")));
+                    $"Returned {returned.Count} of {effects.Length} files. {error.Message}"), returned.ToArray());
         }
         finally { job.ExternalInProgress = false; }
     }
@@ -295,9 +309,11 @@ public partial class AssistantWindow
         $"Файл после переноса изменился, был заменён или отсутствует: {effect.Destination}",
         $"The moved file changed, was replaced, or is missing: {effect.Destination}"));
 
-    private static void ReturnMessage(AssistantJob job, JobStatus status, string message)
+    private static void ReturnMessage(AssistantJob job, JobStatus status, string message, string[]? transferPaths = null)
     {
-        job.Turns.Add(new("assistant", message));
+        if (transferPaths is { Length: > 0 })
+            message += "\n\n" + string.Join("\n", transferPaths.Select(path => $"• {path}"));
+        job.Turns.Add(new("assistant", message, TransferPaths: transferPaths));
         job.Status = status;
     }
 }

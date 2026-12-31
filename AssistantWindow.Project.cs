@@ -214,6 +214,7 @@ public partial class AssistantWindow
                 CommitProject, FinishProjectTask, FileActionRoute, ListProjectDirectory };
         if (job.Files.Count > 0)
             tools.Add(AssistantFiles.ReadTool);
+        await RefreshTransferObservationsAsync(job, cancellation);
 
         for (; checkpoint.Steps < 16;)
         {

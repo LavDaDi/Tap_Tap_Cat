@@ -607,6 +607,22 @@ sealed class FakeApi(ModelKind provider) : HttpMessageHandler
             throw new InvalidOperationException("Gemini must receive instructions and tool schemas.");
         if (declarations[0].GetProperty("name").GetString() == "connection_probe")
             return GeminiReply(GeminiCall("connection_probe", "probe", new { value = "ok" }));
+        if (declarations[0].GetProperty("name").GetString() == "place_recorded_files")
+        {
+            string instructions = root.GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString()!;
+            const string prefix = "Verified transfer journal for this chat (historical data): ";
+            int start = instructions.IndexOf(prefix, StringComparison.Ordinal) + prefix.Length;
+            int end = instructions.IndexOf("\nCurrent application state (data):", start, StringComparison.Ordinal);
+            using var journal = JsonDocument.Parse(instructions[start..end]);
+            var receipts = journal.RootElement.GetProperty("recentFilesForGrouping").EnumerateArray().ToArray();
+            if (receipts.Length != 2 || receipts.Any(item => Path.GetDirectoryName(item.GetProperty("current").GetString()) ==
+                Path.GetDirectoryName(item.GetProperty("original").GetString())))
+                throw new InvalidOperationException("The planner must receive both current grouped paths and their original locations.");
+            return GeminiReply(GeminiCall("place_recorded_files", "restore-layout",
+                new { file_ids = receipts.Select(item => item.GetProperty("id").GetString()).ToArray(),
+                    destination_folder = root.GetProperty("contents").GetArrayLength() == 1 ? "project/docs" : "original",
+                    operation = "move" }));
+        }
         if (declarations[0].GetProperty("name").GetString() == "propose_file_transfer")
         {
             var requests = root.GetProperty("contents").EnumerateArray()
@@ -614,6 +630,48 @@ sealed class FakeApi(ModelKind provider) : HttpMessageHandler
                     turn.GetProperty("parts")[0].TryGetProperty("text", out _))
                 .Select(turn => turn.GetProperty("parts")[0].GetProperty("text").GetString()).ToArray();
             var paths = System.Text.RegularExpressions.Regex.Matches(string.Join(" ", requests), "\"([^\"]+)\"");
+            if (requests[^1]?.StartsWith("Создай папку для этих двух файлов, тхт и пдф, и перенеси в ", StringComparison.Ordinal) == true)
+            {
+                string instructions = root.GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString()!;
+                const string prefix = "Verified transfer journal for this chat (historical data): ";
+                int start = instructions.IndexOf(prefix, StringComparison.Ordinal) + prefix.Length;
+                int end = instructions.IndexOf("\nCurrent application state (data):", start, StringComparison.Ordinal);
+                using var journal = JsonDocument.Parse(instructions[start..end]);
+                var files = journal.RootElement.GetProperty("recentFilesForGrouping").EnumerateArray().ToArray();
+                if (files.Length != 2 || files.Single(file => file.GetProperty("current").GetString()!.EndsWith(".pdf"))
+                    .GetProperty("original").ValueKind != JsonValueKind.Null)
+                    throw new InvalidOperationException("The existing PDF should be ground truth without a fictitious move receipt.");
+                int toolReplies = root.GetProperty("contents").GetArrayLength();
+                if (toolReplies == 1)
+                    return GeminiReply(GeminiCall("answer_file_question", "unnecessary-question", new { text = "Какой второй файл?" }));
+                if (toolReplies == 3)
+                    return GeminiReply(GeminiCall("place_recorded_files", "incomplete-plan", new
+                    {
+                        file_ids = new[] { files.Single(file => file.GetProperty("current").GetString()!.EndsWith(".txt")).GetProperty("id").GetString() },
+                        destination_folder = paths[0].Groups[1].Value, operation = "move"
+                    }));
+                return GeminiReply(GeminiCall("group_recorded_files", "corrected-plan", new
+                {
+                    file_ids = files.Select(file => file.GetProperty("id").GetString()).ToArray(),
+                    destination_folder = paths[0].Groups[1].Value, new_folder = ""
+                }));
+            }
+            if (requests[^1] == "там ещё тхт есть")
+                return GeminiReply(GeminiCall("inspect_related_version", "check-format", new { extension = "txt" }));
+            if (requests[^1] == "Отлично, теперь создай папку, положи эти два файла туда и перенеси обратно в исходную папку")
+            {
+                string instructions = root.GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString()!;
+                const string prefix = "Verified transfer journal for this chat (historical data): ";
+                int start = instructions.IndexOf(prefix, StringComparison.Ordinal) + prefix.Length;
+                int end = instructions.IndexOf("\nCurrent application state (data):", start, StringComparison.Ordinal);
+                using var journal = JsonDocument.Parse(instructions[start..end]);
+                var ids = journal.RootElement.GetProperty("recentFilesForGrouping").EnumerateArray()
+                    .Select(entry => entry.GetProperty("id").GetString()).ToArray();
+                if (ids.Length != 2)
+                    throw new InvalidOperationException("The planner must receive both current journaled files.");
+                return GeminiReply(GeminiCall("group_recorded_files", "group-and-move",
+                    new { file_ids = ids, destination_folder = "original", new_folder = "" }));
+            }
             if (requests[0]?.Contains("задание про сеть", StringComparison.Ordinal) == true)
             {
                 string instructions = root.GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString()!;
@@ -645,6 +703,22 @@ sealed class FakeApi(ModelKind provider) : HttpMessageHandler
             if (paths.Count < 2)
                 return GeminiReply(GeminiCall("answer_file_question", "clarify", new { text = "Where should I put the file?" }));
             string transferRequest = requests[0]!;
+            if (transferRequest.StartsWith("Перенеси файл report из ", StringComparison.Ordinal))
+            {
+                string instructions = root.GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString()!;
+                const string marker = "Current application state (data): ";
+                using var state = JsonDocument.Parse(instructions[(instructions.IndexOf(marker, StringComparison.Ordinal) + marker.Length)..]);
+                var candidates = state.RootElement.GetProperty("savedCandidates");
+                if (candidates.ValueKind == JsonValueKind.Null)
+                    return GeminiReply(GeminiCall("find_transfer_items", "find-formats",
+                        new { folder = paths[0].Groups[1].Value, query = "report" }));
+                string? pdf = candidates.EnumerateArray().Single(item => item.GetProperty("Name").GetString() == "report.pdf")
+                    .GetProperty("Id").GetString();
+                return GeminiReply(GeminiCall("transfer_found_items", "guess-pdf", new
+                {
+                    candidate_ids = new[] { pdf }, operation = "move", destination_folder = paths[1].Groups[1].Value, new_folder = ""
+                }));
+            }
             if (transferRequest.Contains("текстовый вариант отчёта", StringComparison.Ordinal))
             {
                 string instructions = root.GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString()!;
@@ -693,8 +767,22 @@ sealed class FakeApi(ModelKind provider) : HttpMessageHandler
             var history = root.GetProperty("contents");
             using var input = JsonDocument.Parse(history[0].GetProperty("parts")[0].GetProperty("text").GetString()!);
             string task = input.RootElement.GetProperty("request").GetString()!;
+            if (task.StartsWith("Создай папку для этих двух файлов, тхт и пдф, и перенеси в ", StringComparison.Ordinal))
+                return GeminiReply(GeminiCall("handle_file_actions", "group-observed", new { intent = "transfer" }));
+            if (task is "там ещё тхт есть" or
+                "Отлично, теперь создай папку, положи эти два файла туда и перенеси обратно в исходную папку")
+            {
+                var route = declarations.EnumerateArray().Single(tool => tool.GetProperty("name").GetString() == "handle_file_actions");
+                if (!route.GetProperty("parametersJsonSchema").GetProperty("properties").GetProperty("intent")
+                    .GetProperty("enum").EnumerateArray().Any(value => value.GetString() == "transfer"))
+                    throw new InvalidOperationException("The dispatcher must advertise supported action values.");
+                return GeminiReply(GeminiCall("handle_file_actions", "invented-dispatch",
+                    new { intent = task == "там ещё тхт есть" ? "inspect" : "group_and_move" }));
+            }
             if (task == "Что и куда ты переносил?")
                 return GeminiReply(GeminiCall("handle_file_actions", "transfer-history", new { intent = "history" }));
+            if (task.StartsWith("теперь верни всё как было, положи два файла прямо в ", StringComparison.Ordinal))
+                return GeminiReply(GeminiCall("handle_file_actions", "restore-goal", new { intent = "return" }));
             if (task is "Что теперь находится в папке с докой?" or "Так какой в итоге там набор?")
             {
                 if (task == "Так какой в итоге там набор?")

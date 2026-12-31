@@ -64,13 +64,31 @@ public partial class AssistantWindow
                 lines.Add(new(petName, L("Правка применена", "Edit applied"), false, new(null, null, backups.Dequeue())));
             }
             else
-                lines.Add(new(turn.Role == "user" ? L("Ты", "You") : petName, turn.Text, turn.Role == "user", turn.FileEdit));
+                lines.Add(new(turn.Role == "user" ? L("Ты", "You") : petName, turn.Text, turn.Role == "user", turn.FileEdit,
+                    TransferPaths: turn.Role == "assistant" ? turn.TransferPaths ?? LegacyTransferPaths(turn.Text) : null));
         }
         AddDetails();
         unassigned.AddRange(backups.Select(path => L($"Резервная копия — {path}", $"Backup — {path}")));
         TaskSteps.ItemsSource = unassigned;
         TaskDetails.Visibility = unassigned.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         return lines.ToArray();
+    }
+
+    internal static string[]? LegacyTransferPaths(string text)
+    {
+        string[] lines = text.Split('\n');
+        if (!lines.Any(line => line.StartsWith("Перенос завершён.", StringComparison.Ordinal) ||
+            line.StartsWith("Копирование завершено.", StringComparison.Ordinal) ||
+            line.StartsWith("Move complete.", StringComparison.Ordinal) ||
+            line.StartsWith("Copy complete.", StringComparison.Ordinal) ||
+            line.StartsWith("Обработано позиций:", StringComparison.Ordinal) ||
+            line.StartsWith("Items transferred:", StringComparison.Ordinal) ||
+            line.StartsWith("Возвращено файлов:", StringComparison.Ordinal) ||
+            line.StartsWith("Files returned:", StringComparison.Ordinal) ||
+            line.StartsWith("Returned ", StringComparison.Ordinal)))
+            return null;
+        return lines.Where(line => line.StartsWith("• ", StringComparison.Ordinal))
+            .Select(line => line[2..].TrimEnd('\r')).Where(Path.IsPathFullyQualified).ToArray();
     }
 
     private static (Dictionary<int, List<string>> Details, List<string> Unassigned) GroupTaskDetails(AssistantJob job)
