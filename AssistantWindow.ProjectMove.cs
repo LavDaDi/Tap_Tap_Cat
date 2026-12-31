@@ -42,7 +42,7 @@ public partial class AssistantWindow
             return;
 
         job.Status = JobStatus.Working;
-        workStage = L("Переношу проект…", "Moving project…");
+        SetWorkStage(L("Переношу папку проекта на рабочий стол…", "Moving the project folder to the desktop…"));
         job.AddStep(description);
         job.ExternalInProgress = true;
         runner.Record(job);
@@ -57,7 +57,7 @@ public partial class AssistantWindow
         finally
         {
             job.ExternalInProgress = false;
-            workStage = null;
+            SetWorkStage(null);
         }
     }
 

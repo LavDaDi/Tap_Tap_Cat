@@ -88,6 +88,7 @@ public partial class AssistantWindow
         if (!job.RestoreFileLayout && userMessages.Length == 1 && LastActiveTransfer(job) is not null &&
             ReadVersionRequest(userMessages[0]) is { } extension)
         {
+            SetWorkStage(L("Проверяю другой формат файла…", "Checking the other file format…"));
             var operation = Regex.Match(userMessages[0], @"\b(?:скопируй|перенеси|перемести)\b",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant).Value.ToLowerInvariant() switch
             {
@@ -125,6 +126,7 @@ public partial class AssistantWindow
         }
 
         string? answer = userMessages.Length > 1 ? userMessages[^1] : null;
+        SetWorkStage(L("Ищу файл в исходной папке…", "Looking for the file in the source folder…"));
         var candidates = await Task.Run(() => local.FindCandidates(cancellation), cancellation);
         var choice = LocalFileTransfer.Choose(answer, candidates);
         if (choice is null)
@@ -203,6 +205,7 @@ public partial class AssistantWindow
         string[]? goalItems = null)
     {
         int requestIndex = job.Turns.FindLastIndex(turn => turn.Role == "user");
+        SetWorkStage(L("Проверяю исходные файлы и назначение…", "Checking the source files and destination…"));
         var (batch, details) = await Task.Run(() =>
         {
             var prepared = prepare();
@@ -239,7 +242,8 @@ public partial class AssistantWindow
         var receipt = batch.CreateReceipt(requestIndex);
         job.Transfers.Add(receipt);
         job.Status = JobStatus.Working;
-        workStage = move ? L("Переношу…", "Moving…") : L("Копирую…", "Copying…");
+        SetWorkStage(batch.CreatesFolder ? L("Готовлю папку назначения…", "Preparing the destination folder…") :
+            move ? L("Начинаю перенос…", "Starting the move…") : L("Начинаю копирование…", "Starting the copy…"));
         job.ExternalInProgress = true;
         job.AddStep(review);
         runner.Record(job);
@@ -248,7 +252,9 @@ public partial class AssistantWindow
         try
         {
             (completed, error) = await Task.Run(() => batch.ExecuteAsync(cancellation,
-                (index, identity) => SaveTransferEffect(job, receipt.Effects[index], TransferEffectState.Applying, identity),
+                (index, identity) => SaveTransferEffect(job, receipt.Effects[index], TransferEffectState.Applying, identity,
+                    TransferWorkStage(move ? L("Переношу", "Moving") : L("Копирую", "Copying"),
+                        receipt.Effects[index].Source, index + 1, receipt.Effects.Length)),
                 index => SaveTransferEffect(job, receipt.Effects[index], TransferEffectState.Applied),
                 folder =>
                 {
@@ -267,6 +273,7 @@ public partial class AssistantWindow
             foreach (var effect in receipt.Effects)
                 effect.Reconcile();
         }
+        SetWorkStage(L("Собираю список обработанных файлов…", "Gathering the list of transferred files…"));
         string[] paths = receipt.Effects.Take(completed).Select(effect => effect.Destination).ToArray();
         if (receipt.CreatedFolder is { } folder)
             paths = [folder, .. paths];
@@ -289,13 +296,15 @@ public partial class AssistantWindow
             AssistantProjectCommand.UserRequestsFilePreview(request));
 
     private Task SaveTransferEffect(AssistantJob job, TransferEffect effect, TransferEffectState state,
-        FileMoveIdentity? identity = null) =>
+        FileMoveIdentity? identity = null, string? progress = null) =>
         Dispatcher.InvokeAsync(() =>
         {
             if (identity is not null)
                 effect.Identity = identity;
             effect.State = state;
             store.Save(job);
+            if (progress is not null)
+                SetWorkStage(progress);
         }).Task;
 
     private static void VerifyRequestedItems(string[] fileNames, string[] folderNames, string[] userMessages)

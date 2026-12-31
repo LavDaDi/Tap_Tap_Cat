@@ -1144,7 +1144,26 @@ internal static class UiSmoke
             if (!send.IsEnabled || store.LoadJobs().First().Status != JobStatus.Done)
                 throw new InvalidOperationException("Project request failed: " + store.LoadJobs().First().Turns.Last().Text);
         }
-        await Request();
+        var stage = (TextBlock)window.FindName("WorkStage");
+        var progress = (ProgressBar)window.FindName("WorkProgress");
+        var stages = new System.Collections.Generic.List<string>();
+        var stageProperty = System.ComponentModel.DependencyPropertyDescriptor.FromProperty(TextBlock.TextProperty, typeof(TextBlock));
+        EventHandler captureStage = (_, _) =>
+        {
+            if (stage.Visibility == Visibility.Visible && progress.Visibility == Visibility.Visible)
+                stages.Add(stage.Text);
+        };
+        stageProperty.AddValueChanged(stage, captureStage);
+        try { await Request(); }
+        finally { stageProperty.RemoveValueChanged(stage, captureStage); }
+        if (!stages.Contains(AssistantWindow.L("Ищу по содержимому проекта…", "Searching project contents…")) ||
+            !stages.Contains(AssistantWindow.L("Читаю «first.cs»…", "Reading “first.cs”…")) ||
+            !stages.Contains(AssistantWindow.L("Читаю «src/second.cs»…", "Reading “src/second.cs”…")) ||
+            !stages.Contains(AssistantWindow.ModelWorkStage(new(ModelKind.Gemini), "src/second.cs")) ||
+            !stages.Contains(AssistantWindow.L("Проверяю предложенные правки…", "Checking the proposed edits…")) ||
+            stage.Visibility != Visibility.Collapsed || stage.Text != "" || progress.Visibility != Visibility.Collapsed)
+            throw new InvalidOperationException("The chat must show each project stage and clear progress after the request.");
+        Console.WriteLine("PASS WPF project progress shows search, specific file reads, model wait and review");
         var changes = (ItemsControl)window.FindName("ProjectChanges");
         if (changes.Items.Count != 2 || changes.Items.OfType<ProjectChange>().Any(change => !change.Diff.Contains("updated")) ||
             File.ReadAllText(first).Contains("updated") || File.ReadAllText(second).Contains("updated"))

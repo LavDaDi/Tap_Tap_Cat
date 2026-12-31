@@ -96,7 +96,9 @@ public partial class AssistantWindow
 
         cancellation.ThrowIfCancellationRequested();
         job.Status = JobStatus.Working;
-        workStage = L("Выполняю команду…", "Running command…");
+        SetWorkStage(call.Name == CommitProject.Name
+            ? L("Создаю коммит Git…", "Creating a Git commit…")
+            : L("Выполняю команду проекта…", "Running a project command…"));
         job.AddStep(command.Review);
         job.ExternalInProgress = true;
         runner.Record(job);
@@ -111,7 +113,7 @@ public partial class AssistantWindow
         }
         finally
         {
-            workStage = null;
+            SetWorkStage(null);
         }
         if (result.StartsWith("The command timed out", StringComparison.Ordinal))
         {

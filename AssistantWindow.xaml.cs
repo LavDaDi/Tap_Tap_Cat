@@ -143,6 +143,7 @@ public partial class AssistantWindow : Window
         InitializeCompletionNotifications();
         Activated += (_, _) => ScheduleQueue();
         runner.Changed += OnJobChanged;
+        runner.StageChanged += OnJobStageChanged;
         Closing += (_, args) =>
         {
             if (!exiting)
@@ -305,6 +306,7 @@ public partial class AssistantWindow : Window
         active?.Cancel();
         setup?.Close();
         runner.Changed -= OnJobChanged;
+        runner.StageChanged -= OnJobStageChanged;
         Close();
     }
 
@@ -348,7 +350,7 @@ public partial class AssistantWindow : Window
         EmptyChat.Visibility = selected is null ? Visibility.Visible : Visibility.Collapsed;
         if (selected is null)
             NewChatGraph.UpdateGraph(history.Count, darkTheme);
-        State.Text = selected?.Status == JobStatus.Working && workStage is not null ? workStage : selected?.StatusLabel ?? "";
+        State.Text = selected?.StatusLabel ?? "";
         TaskDetails.Header = L("Общие детали чата", "Chat-wide details");
         TaskSteps.ItemsSource = null;
         TaskDetails.Visibility = Visibility.Collapsed;
@@ -368,7 +370,7 @@ public partial class AssistantWindow : Window
                 ? projectCommandReview?.Description ?? "" : AssistantRunner.Review(shownApproval);
         RefreshTransferPresentation();
         bool busy = active is not null;
-        WorkProgress.Visibility = busy && selected?.Status == JobStatus.Working ? Visibility.Visible : Visibility.Collapsed;
+        RefreshWorkProgress();
         var options = Options;
         ChatTitle.Text = selected?.Title ?? "";
         ChatTitle.Visibility = selected is null ? Visibility.Collapsed : Visibility.Visible;

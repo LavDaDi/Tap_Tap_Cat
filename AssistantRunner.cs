@@ -32,6 +32,7 @@ internal sealed class AssistantRunner(AssistantStore store, IAssistantModel mode
         ("to", "string"), ("subject", "string"), ("body", "string"));
 
     internal event Action<AssistantJob>? Changed;
+    internal event Action<AssistantJob, string>? StageChanged;
 
     internal void Record(AssistantJob job)
     {
@@ -98,6 +99,7 @@ internal sealed class AssistantRunner(AssistantStore store, IAssistantModel mode
                 var call = OutstandingCalls(job).FirstOrDefault();
                 if (call is null)
                 {
+                    StageChanged?.Invoke(job, ModelWorkStage(options));
                     var reply = await model.NextAsync(options, instructions, job.Turns, tools, cancellation);
                     if (reply.Calls is not { Length: > 0 } && string.IsNullOrWhiteSpace(reply.Text))
                         throw new InvalidOperationException("Модель вернула пустой ответ.");
@@ -140,6 +142,15 @@ internal sealed class AssistantRunner(AssistantStore store, IAssistantModel mode
                         job.Status = JobStatus.Waiting;
                         return;
                     }
+                    StageChanged?.Invoke(job, tool.Name switch
+                    {
+                        "read_attachment" => AttachmentWorkStage(job, arguments.GetProperty("index").GetInt32()),
+                        "save_result" => L("Сохраняю результат…", "Saving the result…"),
+                        "list_calendar" => L("Ищу события в календаре…", "Looking up calendar events…"),
+                        "set_timer" => L("Ставлю таймер…", "Setting a timer…"),
+                        "set_reminder" => L("Сохраняю напоминание…", "Scheduling a reminder…"),
+                        _ => L("Выполняю действие…", "Running an action…")
+                    });
                     string result = await ExecuteLocalAsync(job, call, arguments, cancellation);
                     CompleteCall(job, call, result);
                     job.AddStep(StepLabel(tool.Name));
@@ -211,6 +222,9 @@ internal sealed class AssistantRunner(AssistantStore store, IAssistantModel mode
         job.ExternalInProgress = true;
         job.Status = JobStatus.Working;
         Record(job);
+        StageChanged?.Invoke(job, reviewed.Name == CreateCalendar.Name
+            ? L("Создаю событие в календаре…", "Creating a calendar event…")
+            : L("Отправляю письмо…", "Sending email…"));
         try
         {
             using var document = JsonDocument.Parse(reviewed.Arguments);

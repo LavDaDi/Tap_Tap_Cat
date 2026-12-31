@@ -181,6 +181,7 @@ public partial class AssistantWindow
         };
         job.ProjectCheckpoint = checkpoint;
         runner.Record(job);
+        SetWorkStage(L("Проверяю структуру проекта…", "Inspecting the project structure…"));
         var project = await Task.Run(() => new AssistantProject(path, cancellation), cancellation);
         if (checkpoint.Draft is { } draft)
         {
@@ -215,6 +216,7 @@ public partial class AssistantWindow
         if (job.Files.Count > 0)
             tools.Add(AssistantFiles.ReadTool);
         await RefreshTransferObservationsAsync(job, cancellation);
+        string? lastReadPath = null;
 
         for (; checkpoint.Steps < 16;)
         {
@@ -234,6 +236,7 @@ public partial class AssistantWindow
             try
             {
                 string inventory = await Task.Run(() => ProjectInventoryContext(project, job, cancellation), cancellation);
+                SetWorkStage(ModelWorkStage(options, lastReadPath));
                 reply = await models.NextAsync(options, instructions + ProjectVerificationInstructions(checkpoint) +
                     TransferHistoryContext(job) + inventory,
                     turns, tools, cancellation);
@@ -271,6 +274,8 @@ public partial class AssistantWindow
                 using var args = JsonDocument.Parse(calls[0].Arguments);
                 ListProjectDirectory.Validate(args.RootElement);
                 string folder = args.RootElement.GetProperty("path").GetString()!;
+                SetWorkStage(L($"Проверяю содержимое «{StageTarget(folder)}»…",
+                    $"Listing “{StageTarget(folder)}”…"));
                 try
                 {
                     var listing = await Task.Run(() => project.ListDirectory(folder, cancellation), cancellation);
@@ -305,6 +310,7 @@ public partial class AssistantWindow
             }
             if (calls.Length == 1 && calls[0].Name == ProposeProjectEdits.Name)
             {
+                SetWorkStage(L("Проверяю предложенные правки…", "Checking the proposed edits…"));
                 using var args = JsonDocument.Parse(calls[0].Arguments);
                 ProjectChange[] changes;
                 try { changes = project.Prepare(args.RootElement); }
@@ -334,6 +340,8 @@ public partial class AssistantWindow
                         if (!ApplyCheckpointPreview(job, preview, automatic: true))
                             return;
                         checkpoint.Reads.Clear();
+                        lastReadPath = null;
+                        SetWorkStage(L("Сверяю состояние проекта после правок…", "Checking the project after the edits…"));
                         project = await Task.Run(() => new AssistantProject(path, cancellation), cancellation);
                         continue;
                     }
@@ -378,6 +386,8 @@ public partial class AssistantWindow
                 }
                 checkpoint.Reads.Clear();
                 runner.Record(job);
+                lastReadPath = null;
+                SetWorkStage(L("Сверяю состояние проекта после команды…", "Checking the project after the command…"));
                 project = await Task.Run(() => new AssistantProject(path, cancellation), cancellation);
                 continue;
             }
@@ -395,6 +405,7 @@ public partial class AssistantWindow
             {
                 if (--checkpoint.RemainingReads < 0)
                     throw new InvalidOperationException(L("Уточни запрос, чтобы сузить поиск по проекту.", "Narrow the request to limit project search."));
+                lastReadPath = ReportProjectRead(job, call);
                 string result = await Task.Run(() => ReadProjectTool(project, job, call, cancellation), cancellation);
                 checkpoint.RemainingReadChars -= result.Length;
                 if (checkpoint.RemainingReadChars < 0)
@@ -560,6 +571,7 @@ public partial class AssistantWindow
         job.ExternalInProgress = true;
         job.Status = JobStatus.Working;
         runner.Record(job);
+        SetWorkStage(L("Сохраняю правки проекта…", "Saving project changes…"));
         ApplyProjectPreview(job, preview, automatic);
         checkpoint.Draft = null;
         bool applied = job.Status == JobStatus.Done;

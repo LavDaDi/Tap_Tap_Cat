@@ -208,6 +208,7 @@ public partial class AssistantWindow
         {
             request, files = moved.Select(effect => new { effect.Id, name = Path.GetFileName(effect.Destination) })
         }));
+        SetWorkStage(ModelWorkStage(options));
         var output = await models.NextAsync(options, instructions, [input], [ReturnMovedFiles, AnswerQuestion], cancellation,
             requireTool: true);
         if (output.Calls is not [{ Name: ReturnTransferToolName } call])
@@ -230,6 +231,7 @@ public partial class AssistantWindow
     private async Task ReturnFilesAsync(AssistantJob job, AssistantJob sourceJob, string request, TransferEffect[] effects,
         CancellationToken cancellation)
     {
+        SetWorkStage(L("Проверяю файлы и прежние пути…", "Checking files and their original locations…"));
         await Task.Run(() =>
         {
             foreach (var effect in effects)
@@ -247,7 +249,7 @@ public partial class AssistantWindow
 
         job.AddStep(review);
         job.Status = JobStatus.Working;
-        workStage = L("Возвращаю файлы…", "Returning files…");
+        SetWorkStage(L("Начинаю возврат файлов…", "Starting to return files…"));
         job.ExternalInProgress = true;
         runner.Record(job);
         var returned = new List<string>();
@@ -256,7 +258,8 @@ public partial class AssistantWindow
             foreach (var effect in effects)
             {
                 cancellation.ThrowIfCancellationRequested();
-                await SaveTransferEffect(sourceJob, effect, TransferEffectState.Returning);
+                await SaveTransferEffect(sourceJob, effect, TransferEffectState.Returning,
+                    progress: TransferWorkStage(L("Возвращаю", "Returning"), effect.Destination, returned.Count + 1, effects.Length));
                 bool attempted = false;
                 try
                 {

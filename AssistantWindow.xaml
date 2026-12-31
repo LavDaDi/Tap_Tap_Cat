@@ -425,7 +425,10 @@
                     </Button>
                 </WrapPanel>
                 <ProgressBar x:Name="WorkProgress" Height="3" IsIndeterminate="True" Visibility="Collapsed"
-                             Foreground="{DynamicResource Plum}" Margin="0,0,0,6" AutomationProperties.Name="{Binding Text, ElementName=State}" />
+                             Foreground="{DynamicResource Plum}" Margin="0,0,0,6" AutomationProperties.Name="{Binding Text, ElementName=WorkStage}" />
+                <TextBlock x:Name="WorkStage" Visibility="Collapsed" Foreground="{DynamicResource Muted}" FontSize="12"
+                           TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
+                           AutomationProperties.LiveSetting="Polite" Margin="0,0,0,4" />
                 <TextBlock x:Name="VoiceState" Foreground="{DynamicResource Plum}"
                            TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite">
                     <TextBlock.Style><Style TargetType="TextBlock">

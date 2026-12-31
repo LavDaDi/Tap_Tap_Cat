@@ -63,6 +63,7 @@ public partial class AssistantWindow
         ModelTool[] tools = job.RestoreFileLayout ? [PlaceRecordedFiles, AnswerQuestion] :
             [ProposeFileTransfer, FindTransferItems, TransferFoundItems, AnswerQuestion, TransferRelatedVersion,
                 InspectRelatedVersion, GroupRecordedFiles, PlaceRecordedFiles];
+        SetWorkStage(L("Сверяю файлы с контекстом поручения…", "Checking files against the task context…"));
         await RefreshTransferObservationsAsync(job, cancellation);
         var requirements = TransferRequirements.From(userMessages);
         bool correctedQuestion = false;
@@ -74,6 +75,7 @@ public partial class AssistantWindow
         });
         for (int step = 0; step < 8; step++)
         {
+            SetWorkStage(ModelWorkStage(options));
             var reply = await models.NextAsync(options, TransferInstructions + TransferHistoryContext(job) + Context(), turns, tools, cancellation,
                 requireTool: true);
             cancellation.ThrowIfCancellationRequested();
@@ -116,12 +118,14 @@ public partial class AssistantWindow
                         "Use the known file IDs to carry out the whole request.");
                     continue;
                 }
+                SetWorkStage(L("Проверяю другой формат файла…", "Checking the other file format…"));
                 await TransferRelatedFileAsync(job, args.GetProperty("extension").GetString()!, cancellation,
                     args.GetProperty("operation").GetString()!);
                 return;
             }
             if (tool == InspectRelatedVersion)
             {
+                SetWorkStage(L("Проверяю наличие другого формата…", "Looking for the other file format…"));
                 var inspection = await InspectRelatedFileAsync(job, args.GetProperty("extension").GetString()!, cancellation);
                 if (requirements.Count > 1 || requirements.NewFolder)
                 {
@@ -136,6 +140,7 @@ public partial class AssistantWindow
             }
             if (tool == GroupRecordedFiles || tool == PlaceRecordedFiles)
             {
+                SetWorkStage(L("Сверяю выбранные файлы и назначение…", "Checking the selected files and destination…"));
                 bool group = tool == GroupRecordedFiles;
                 try
                 {
@@ -172,6 +177,8 @@ public partial class AssistantWindow
                     if (ReadVersionRequest(query) is not null && !ExplicitTransferBulk(userMessages))
                         throw new ArgumentException(L("Уточни имя файла. Расширение само по себе не выбирает файлы для переноса.",
                             "Specify the file name. An extension alone does not select files to transfer."));
+                    string folder = StageTarget(Path.GetFileName(Path.TrimEndingDirectorySeparator(source)));
+                    SetWorkStage(L($"Ищу файлы в «{folder}»…", $"Looking for files in “{folder}”…"));
                     job.TransferSearch = await Task.Run(() => SearchTransferItems(source, query, cancellation), cancellation);
                     store.Save(job);
                     result = JsonSerializer.Serialize(job.TransferSearch.Candidates);
