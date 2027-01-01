@@ -64,7 +64,8 @@ public partial class AssistantWindow
                 lines.Add(new(petName, L("Правка применена", "Edit applied"), false, new(null, null, backups.Dequeue())));
             }
             else
-                lines.Add(new(turn.Role == "user" ? L("Ты", "You") : petName, turn.Text, turn.Role == "user", turn.FileEdit,
+                lines.Add(new(turn.PlanStageRequest ? L("Этап плана", "Plan stage") : turn.Role == "user" ? L("Ты", "You") : petName,
+                    turn.Text, turn.Role == "user", turn.FileEdit,
                     TransferPaths: turn.Role == "assistant" ? turn.TransferPaths ?? LegacyTransferPaths(turn.Text) : null));
         }
         AddDetails();
@@ -281,8 +282,11 @@ public partial class AssistantWindow
 
     private Task RunFileRequestAsync(AssistantJob job, ModelOptions options, string path, string request)
     {
-        bool moveToDesktop = job.EditProject && IsDesktopMoveRequest(request);
+        string authorization = HasPlanStage(job) ? PlanUserRequest(job) : request;
+        bool moveToDesktop = job.EditProject && IsDesktopMoveRequest(request) &&
+            (!HasPlanStage(job) || IsDesktopMoveRequest(authorization));
         var context = job.Turns.Take(job.Turns.Count - 1)
+            .Skip(HasPlanStage(job) ? job.ExecutionPlan!.GoalTurn : 0)
             .Where(turn => (turn.Role is "user" or "assistant") && !string.IsNullOrWhiteSpace(turn.Text))
             .TakeLast(8).Select(turn => new { turn.Role, text = turn.Text[..Math.Min(1200, turn.Text.Length)] }).ToArray();
         return RunAsync(async cancellation =>
@@ -293,7 +297,7 @@ public partial class AssistantWindow
             {
                 if (moveToDesktop)
                 {
-                    await MoveSelectedProjectToDesktopAsync(job, path, request, cancellation);
+                    await MoveSelectedProjectToDesktopAsync(job, path, authorization, cancellation);
                     return;
                 }
                 if (job.EditProject)
@@ -332,8 +336,8 @@ public partial class AssistantWindow
                         {
                             var preview = new FilePreview(original, updated, FileEditDiff.Compare(original.Text, updated));
                             filePreviews[job.Id] = preview;
-                            if (job.FilePreferences.AutoApply && !AssistantProjectCommand.UserRequestsConfirmation(request) &&
-                                !AssistantProjectCommand.UserRequestsFilePreview(request) &&
+                            if (job.FilePreferences.AutoApply && !AssistantProjectCommand.UserRequestsConfirmation(authorization) &&
+                                !AssistantProjectCommand.UserRequestsFilePreview(authorization) &&
                                 !ApplyFilePreview(job, preview, automatic: true))
                             {
                                 job.Status = JobStatus.Failed;
@@ -347,6 +351,13 @@ public partial class AssistantWindow
                     {
                         AnswerQuestion.Validate(arguments.RootElement);
                         job.Turns.Add(new("assistant", arguments.RootElement.GetProperty("text").GetString()!));
+                    }
+                    else if (HasPlanStage(job) && calls[0].Name == ClarifyExecutionPlan.Name)
+                    {
+                        ClarifyExecutionPlan.Validate(arguments.RootElement);
+                        job.Turns.Add(new("assistant", arguments.RootElement.GetProperty("question").GetString()!));
+                        job.Status = JobStatus.Waiting;
+                        return;
                     }
                     else
                         throw new InvalidOperationException(L("Модель вернула неподдерживаемое действие.", "The model returned an unsupported action."));
@@ -378,12 +389,20 @@ public partial class AssistantWindow
             "When revising an unapproved draft, start from that draft. Proposing creates a preview for approval and never saves changes. " +
             "Do not paste a replacement into chat or offer to apply it later. For explanation-only requests or necessary clarification, call answer_file_question.";
         var turns = new List<ChatTurn> { new("user", input) };
+        var tools = new List<ModelTool> { ProposeEdit, AnswerQuestion };
+        if (job.Files.Count > 0)
+            tools.Add(AssistantFiles.ReadTool);
+        string planContext = PlanStageContext(job);
+        if (planContext.Length > 0)
+        {
+            tools.Add(ClarifyExecutionPlan);
+            planContext += "\nCall clarify_execution_plan if the current stage requires user input.";
+        }
         int remainingReads = 8;
         for (int step = 0; step < 8; step++)
         {
-            ModelTool[] tools = job.Files.Count == 0 ? [ProposeEdit, AnswerQuestion] : [ProposeEdit, AnswerQuestion, AssistantFiles.ReadTool];
             SetWorkStage(ModelWorkStage(options, fileName));
-            var reply = await models.NextAsync(options, instructions, turns, tools, cancellation, requireTool: true);
+            var reply = await models.NextAsync(options, instructions + planContext, turns, tools, cancellation, requireTool: true);
             cancellation.ThrowIfCancellationRequested();
             if (reply.Calls is not { Length: > 0 } calls || !calls.Any(call => call.Name == AssistantFiles.ReadTool.Name))
                 return reply;
@@ -419,16 +438,25 @@ public partial class AssistantWindow
         throw new InvalidOperationException(L("Уточни, какие части вложений нужны для запроса.", "Specify which parts of the attachments are needed."));
     }
 
-    private void ApplyFile(object sender, RoutedEventArgs e)
+    private async void ApplyFile(object sender, RoutedEventArgs e)
     {
         if (active is not null || models.IsPaused || selected is not { } job || !filePreviews.TryGetValue(job.Id, out var preview))
             return;
+        int? stage = HasPlanStage(job) ? job.ExecutionPlan!.Completed : null;
         job.Status = ApplyFilePreview(job, preview, automatic: false) ? JobStatus.Done : JobStatus.Failed;
         runner.Record(job);
+        await ContinueAfterPlanStageAsync(job, stage);
     }
 
     private bool ApplyFilePreview(AssistantJob job, FilePreview preview, bool automatic)
     {
+        bool executingPlan = HasPlanStage(job);
+        if (executingPlan)
+        {
+            job.Status = JobStatus.Working;
+            job.ExternalInProgress = true;
+            runner.Record(job);
+        }
         try
         {
             string? backup = preview.Original.Apply(preview.Content, job.FilePreferences.CreateBackup);
@@ -445,6 +473,11 @@ public partial class AssistantWindow
             job.Turns.Add(new("assistant", error.Message));
         }
         catch (Exception error) { job.Turns.Add(new("assistant", error.Message)); }
+        finally
+        {
+            if (executingPlan)
+                job.ExternalInProgress = false;
+        }
         return false;
     }
 
@@ -452,6 +485,11 @@ public partial class AssistantWindow
     {
         if (active is not null || selected is not { } job || !filePreviews.Remove(job.Id))
             return;
+        if (job.ExecutionPlan is { ActiveTurn: not null } plan)
+        {
+            plan.AwaitingFileReview = false;
+            job.Status = JobStatus.Waiting;
+        }
         job.Turns.Add(new("assistant", L("Правка отклонена.", "Edit discarded.")));
         runner.Record(job);
     }

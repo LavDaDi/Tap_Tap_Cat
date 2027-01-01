@@ -20,11 +20,29 @@ internal sealed record FileEditPreferences(bool AutoApply = true, bool CreateBac
 internal enum CatAccess { Careful, Dangerous }
 internal sealed record ChatTurn(string Role, string Text, ToolCall[]? Calls = null, string? CallId = null,
     JsonElement[]? OpenAIItems = null, JsonElement[]? GeminiParts = null, string? GeminiModel = null,
-    SavedFileEdit? FileEdit = null, string[]? TransferPaths = null);
+    SavedFileEdit? FileEdit = null, string[]? TransferPaths = null, bool PlanStageRequest = false);
 internal sealed record Reminder(string Id, string Title, DateTimeOffset Due, string? JobId);
 internal enum ReminderCancellation { Cancelled, AlreadyNotified, NotActive }
 
 internal sealed record SavedProjectDraft(ChatTurn Reply, Dictionary<string, string> Originals);
+
+internal sealed class AssistantExecutionPlan
+{
+    public int GoalTurn { get; init; }
+    public string[] Stages { get; set; } = [];
+    public Dictionary<int, string> StageResults { get; init; } = [];
+    public int Completed { get; set; }
+    public bool WaitBetweenStages { get; set; }
+    public int? ActiveTurn { get; set; }
+    public bool Approved { get; set; }
+    public bool DraftPending { get; set; } = true;
+    public bool AwaitingFileReview { get; set; }
+    public bool Cancelled { get; set; }
+    [JsonIgnore]
+    public bool IsClosed => Cancelled || IsFinished;
+    [JsonIgnore]
+    public bool IsFinished => Stages.Length > 0 && Completed == Stages.Length;
+}
 
 internal sealed class ProjectCheckpoint
 {
@@ -77,6 +95,9 @@ internal sealed class AssistantJob : INotifyPropertyChanged
     public string? EditablePath { get; set; }
     public bool EditProject { get; set; }
     public FileEditPreferences FilePreferences { get; set; } = new();
+    public bool PlanningEnabled { get; set; }
+    public bool PlanAutoApprove { get; set; }
+    public AssistantExecutionPlan? ExecutionPlan { get; set; }
     public ProjectCheckpoint? ProjectCheckpoint { get; set; }
     public int? FileTransferStart { get; set; }
     public int? FileReturnStart { get; set; }

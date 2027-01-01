@@ -17,11 +17,15 @@ public partial class AssistantWindow
             EditablePath = newChatEditablePath,
             EditProject = newChatEditProject,
             FilePreferences = newChatFilePreferences,
+            PlanningEnabled = newChatPlanningEnabled,
+            PlanAutoApprove = newChatPlanAutoApprove,
             Status = JobStatus.Queued
         };
-        bool cancelReminder = LocalRequests.IsReminderCancellation(text);
-        bool clearReturn = !cancelReminder && IsFileReturnRequest(text);
-        bool transfer = !cancelReminder && !clearReturn && IsFileTransferRequest(text);
+        if (job.PlanningEnabled)
+            PrepareExecutionPlan(job);
+        bool cancelReminder = !job.PlanningEnabled && LocalRequests.IsReminderCancellation(text);
+        bool clearReturn = !job.PlanningEnabled && !cancelReminder && IsFileReturnRequest(text);
+        bool transfer = !job.PlanningEnabled && !cancelReminder && !clearReturn && IsFileTransferRequest(text);
         if (transfer)
             job.FileTransferStart = 0;
         if (clearReturn)
@@ -86,6 +90,14 @@ public partial class AssistantWindow
                 {
                     string request = job.Turns[^1].Text;
                     var options = Options;
+                    if (job is { PlanningEnabled: true, ExecutionPlan.DraftPending: true })
+                    {
+                        if (options.Kind == ModelKind.None)
+                            throw new InvalidOperationException(L("Для составления плана нужна подключённая модель.",
+                                "A connected model is required to draft a plan."));
+                        await DraftExecutionPlanAsync(job, options);
+                        continue;
+                    }
                     bool returnTransfer = job.FileReturnStart is not null;
                     bool transfer = job.FileTransferStart is not null || returnTransfer;
                     string? path = LocalRequests.IsReminderCancellation(request) ? null : job.EditablePath;

@@ -40,6 +40,7 @@ internal sealed record ModelTool(string Name, string Description, JsonElement Pa
             bool valid = property.Value.GetProperty("type").GetString() switch
             {
                 "string" => value.ValueKind == JsonValueKind.String,
+                "boolean" => value.ValueKind is JsonValueKind.True or JsonValueKind.False,
                 "integer" => value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out _),
                 "array" => value.ValueKind == JsonValueKind.Array &&
                     value.EnumerateArray().All(item => item.ValueKind == JsonValueKind.String),

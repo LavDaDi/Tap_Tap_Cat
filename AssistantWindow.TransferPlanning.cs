@@ -76,7 +76,7 @@ public partial class AssistantWindow
         for (int step = 0; step < 8; step++)
         {
             SetWorkStage(ModelWorkStage(options));
-            var reply = await models.NextAsync(options, TransferInstructions + TransferHistoryContext(job) + Context(), turns, tools, cancellation,
+            var reply = await models.NextAsync(options, TransferInstructions + TransferHistoryContext(job) + Context() + PlanStageContext(job), turns, tools, cancellation,
                 requireTool: true);
             cancellation.ThrowIfCancellationRequested();
             if (reply.Calls is not [{ } call])
@@ -364,5 +364,5 @@ public partial class AssistantWindow
 
     private Task RunChatJobAsync(AssistantJob job, ModelOptions options) =>
         RunAsync(cancellation => runner.RunAsync(job, options, cancellation,
-            (intent, token) => RouteModelFileActionAsync(job, options, intent, token)), job);
+            (intent, token) => RouteModelFileActionAsync(job, options, intent, token), PlanStageContext(job)), job);
 }

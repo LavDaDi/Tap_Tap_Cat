@@ -530,6 +530,7 @@ sealed class FakeApi(ModelKind provider) : HttpMessageHandler
     public bool CalendarCreate;
     private int recoveryOutages;
     private bool fileLookupOutage;
+    private bool planningVerificationBlocked;
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
@@ -607,6 +608,48 @@ sealed class FakeApi(ModelKind provider) : HttpMessageHandler
             throw new InvalidOperationException("Gemini must receive instructions and tool schemas.");
         if (declarations[0].GetProperty("name").GetString() == "connection_probe")
             return GeminiReply(GeminiCall("connection_probe", "probe", new { value = "ok" }));
+        if (declarations[0].GetProperty("name").GetString() == "propose_execution_plan")
+        {
+            var history = root.GetProperty("contents");
+            using var input = JsonDocument.Parse(history[0].GetProperty("parts")[0].GetProperty("text").GetString()!);
+            string task = input.RootElement.GetProperty("request").GetString()!;
+            string latest = input.RootElement.GetProperty("latestMessage").GetString()!;
+            var names = declarations.EnumerateArray().Select(tool => tool.GetProperty("name").GetString()).ToArray();
+            if (names.Any(name => name is not ("propose_execution_plan" or "clarify_execution_plan" or
+                "continue_approved_plan" or "find_project_files" or "search_project" or "read_project_file" or "read_attachment")))
+                throw new InvalidOperationException("Planning must expose only read and plan tools.");
+            if (task == "Составь план по обновлению документации")
+            {
+                if (input.RootElement.GetProperty("recentConversation").GetRawText().Contains("old-testing-task", StringComparison.Ordinal))
+                    throw new InvalidOperationException("A new plan must not inherit the preceding testing task.");
+                if (history.GetArrayLength() == 1)
+                    return GeminiReply(GeminiCall("read_project_file", "plan-read", new { path = "README.md" }));
+                if (!history[history.GetArrayLength() - 1].GetRawText().Contains("Before planning", StringComparison.Ordinal))
+                    throw new InvalidOperationException("The plan needs evidence from the project.");
+                return GeminiReply(GeminiCall("propose_execution_plan", "draft", new
+                {
+                    stages = new[] { "Обнови README по плану", "Проверь README по плану" }, wait_between_stages = false
+                }));
+            }
+            if (task is "Поставь три напоминания, по одному этапу за запуск" or "Поставь напоминания для проверки отмены")
+                return GeminiReply(GeminiCall("propose_execution_plan", "auto-draft", new
+                {
+                    stages = new[] { "напомни через 25 минут проверить сервер", "напомни через 30 минут проверить логи",
+                        "напомни через 35 минут проверить резервную копию" }, wait_between_stages = true
+                }));
+            if (latest == "Остальные этапы выполни сразу")
+            {
+                if (!input.RootElement.GetProperty("previousWaitBetweenStages").GetBoolean() ||
+                    input.RootElement.GetProperty("completed").GetArrayLength() != 1 ||
+                    !names.Contains("continue_approved_plan"))
+                    throw new InvalidOperationException("The model must receive the approved plan and completed stage when reconsidering pacing.");
+                return GeminiReply(GeminiCall("continue_approved_plan", "continue-all", new { wait_between_stages = false }));
+            }
+            if (task == "Поставь один таймер на 20 минут")
+                return GeminiReply(GeminiCall("propose_execution_plan", "simple-draft",
+                    new { stages = new[] { "поставь таймер на 20 минут" }, wait_between_stages = false }));
+            throw new InvalidOperationException($"Unexpected planning task: {task}");
+        }
         if (declarations[0].GetProperty("name").GetString() == "place_recorded_files")
         {
             string instructions = root.GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString()!;
@@ -767,6 +810,41 @@ sealed class FakeApi(ModelKind provider) : HttpMessageHandler
             var history = root.GetProperty("contents");
             using var input = JsonDocument.Parse(history[0].GetProperty("parts")[0].GetProperty("text").GetString()!);
             string task = input.RootElement.GetProperty("request").GetString()!;
+            if (task is "Измени README по плану" or "Проверь README по плану")
+            {
+                if (body.Contains("old-testing-task", StringComparison.Ordinal))
+                    throw new InvalidOperationException("Plan execution must not import old messages or transfer receipts.");
+                string instructions = root.GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString()!;
+                const string marker = "\nUse finish_project_task with the actual outcome";
+                int start = instructions.LastIndexOf("\n{", StringComparison.Ordinal) + 1;
+                int end = instructions.LastIndexOf(marker, StringComparison.Ordinal);
+                using var plan = JsonDocument.Parse(instructions[start..end]);
+                if (plan.RootElement.GetProperty("current").GetString() != task ||
+                    plan.RootElement.GetProperty("completed").GetArrayLength() != (task.StartsWith("Проверь", StringComparison.Ordinal) ? 1 : 0))
+                    throw new InvalidOperationException("Execution must receive the edited current stage and completed stages.");
+                if (history.GetArrayLength() == 1)
+                    return GeminiReply(GeminiCall("read_project_file", "stage-read", new { path = "README.md" }));
+                if (task == "Измени README по плану" && history.GetArrayLength() == 3)
+                    return GeminiReply(GeminiCall("propose_project_edits", "plan-edit", new
+                    {
+                        changes = new[] { new { kind = "edit", path = "README.md", content = "# Updated by plan\n" } }
+                    }));
+                if (task == "Проверь README по плану" &&
+                    !history[history.GetArrayLength() - 1].GetRawText().Contains("Updated by plan", StringComparison.Ordinal))
+                    throw new InvalidOperationException("Verification must inspect the applied changes.");
+                if (task == "Проверь README по плану")
+                {
+                    if (plan.RootElement.GetProperty("completedResults")[0].GetProperty("result").GetString() != "Stage verified.")
+                        throw new InvalidOperationException("The next stage must receive the saved result of the previous one.");
+                    if (!planningVerificationBlocked)
+                    {
+                        planningVerificationBlocked = true;
+                        return GeminiReply(GeminiCall("finish_project_task", "stage-blocked",
+                            new { outcome = "blocked", summary = "Verification temporarily blocked." }));
+                    }
+                }
+                return GeminiReply(GeminiCall("finish_project_task", "stage-complete", new { outcome = "completed", summary = "Stage verified." }));
+            }
             if (task.StartsWith("Создай папку для этих двух файлов, тхт и пдф, и перенеси в ", StringComparison.Ordinal))
                 return GeminiReply(GeminiCall("handle_file_actions", "group-observed", new { intent = "transfer" }));
             if (task is "там ещё тхт есть" or

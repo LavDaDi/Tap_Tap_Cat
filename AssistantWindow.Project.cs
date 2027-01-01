@@ -191,7 +191,7 @@ public partial class AssistantWindow
                     project.RestoreRead(original.Key, original.Value);
                 using var args = JsonDocument.Parse(draft.Reply.Calls!.Single().Arguments);
                 projectPreviews[job.Id] = new ProjectPreview(project.Root, project.Prepare(args.RootElement), draft.Reply);
-                job.Status = JobStatus.Done;
+                job.Status = HasPlanStage(job) ? JobStatus.Waiting : JobStatus.Done;
             }
             catch (Exception error) when (error is IOException or ArgumentException or UnauthorizedAccessException)
             {
@@ -237,8 +237,10 @@ public partial class AssistantWindow
             {
                 string inventory = await Task.Run(() => ProjectInventoryContext(project, job, cancellation), cancellation);
                 SetWorkStage(ModelWorkStage(options, lastReadPath));
+                string planContext = HasPlanStage(job) ? PlanStageContext(job) +
+                    "\nUse finish_project_task with the actual outcome to finish this stage unless an inventory or file-action tool ends it." : "";
                 reply = await models.NextAsync(options, instructions + ProjectVerificationInstructions(checkpoint) +
-                    TransferHistoryContext(job) + inventory,
+                    TransferHistoryContext(job) + inventory + planContext,
                     turns, tools, cancellation);
             }
             catch (Exception error) when (error is InvalidOperationException or System.Net.Http.HttpRequestException)
@@ -258,7 +260,7 @@ public partial class AssistantWindow
                 if (string.IsNullOrWhiteSpace(reply.Text))
                     throw new InvalidOperationException(L("Модель вернула пустой ответ.", "The model returned an empty response."));
                 job.Turns.Add(new("assistant", reply.Text));
-                job.Status = checkpoint.ActionFailed ? JobStatus.Failed : JobStatus.Done;
+                job.Status = checkpoint.ActionFailed ? JobStatus.Failed : HasPlanStage(job) ? JobStatus.Waiting : JobStatus.Done;
                 job.ProjectCheckpoint = null;
                 return;
             }
@@ -280,6 +282,12 @@ public partial class AssistantWindow
                 {
                     var listing = await Task.Run(() => project.ListDirectory(folder, cancellation), cancellation);
                     job.InspectedProjectDirectory = Path.GetFullPath(Path.Combine(project.Root, listing.Path));
+                    if (HasPlanStage(job))
+                    {
+                        CompleteProjectStep(checkpoint, reply, FormatProjectDirectory(listing));
+                        runner.Record(job);
+                        continue;
+                    }
                     job.Turns.Add(new("assistant", FormatProjectDirectory(listing)));
                     job.Status = JobStatus.Done;
                 }
@@ -334,8 +342,9 @@ public partial class AssistantWindow
                     checkpoint.Draft = new(reply, changes.Where(change => change.Original is not null)
                         .ToDictionary(change => change.RelativePath, change => change.Original!.Fingerprint));
                     projectPreviews[job.Id] = preview;
-                    if (job.FilePreferences.AutoApply && !ProjectRequiresConfirmation(checkpoint) &&
-                        !AssistantProjectCommand.UserRequestsFilePreview(currentRequest))
+                    if (job.FilePreferences.AutoApply && !ProjectRequiresConfirmation(job, checkpoint) &&
+                        !AssistantProjectCommand.UserRequestsFilePreview(currentRequest) &&
+                        !(HasPlanStage(job) && PlanUserMessages(job).Any(AssistantProjectCommand.UserRequestsFilePreview)))
                     {
                         if (!ApplyCheckpointPreview(job, preview, automatic: true))
                             return;
@@ -346,6 +355,8 @@ public partial class AssistantWindow
                         continue;
                     }
                 }
+                if (HasPlanStage(job))
+                    job.Status = JobStatus.Waiting;
                 return;
             }
             if (calls.Length == 1 && (calls[0].Name == RunProjectCommand.Name || calls[0].Name == CommitProject.Name))
@@ -396,7 +407,7 @@ public partial class AssistantWindow
                 using var args = JsonDocument.Parse(calls[0].Arguments);
                 AnswerQuestion.Validate(args.RootElement);
                 job.Turns.Add(new("assistant", args.RootElement.GetProperty("text").GetString()!));
-                job.Status = checkpoint.ActionFailed ? JobStatus.Failed : JobStatus.Done;
+                job.Status = checkpoint.ActionFailed ? JobStatus.Failed : HasPlanStage(job) ? JobStatus.Waiting : JobStatus.Done;
                 job.ProjectCheckpoint = null;
                 return;
             }
@@ -477,8 +488,9 @@ public partial class AssistantWindow
               "does not already prove the outcome. A zero exit code alone does not prove a requested filesystem change.";
     }
 
-    private static bool ProjectRequiresConfirmation(ProjectCheckpoint checkpoint) =>
-        checkpoint.Clarifications.Prepend(checkpoint.Request).Any(AssistantProjectCommand.UserRequestsConfirmation);
+    private static bool ProjectRequiresConfirmation(AssistantJob job, ProjectCheckpoint checkpoint) =>
+        checkpoint.Clarifications.Prepend(checkpoint.Request).Any(AssistantProjectCommand.UserRequestsConfirmation) ||
+        HasPlanStage(job) && AssistantProjectCommand.UserRequestsConfirmation(PlanUserRequest(job));
 
     private async Task SaveProjectClarificationAsync(AssistantJob job, ProjectCheckpoint checkpoint, string text)
     {
@@ -558,11 +570,13 @@ public partial class AssistantWindow
     {
         if (active is not null || models.IsPaused || selected is not { } job || !projectPreviews.TryGetValue(job.Id, out var preview))
             return;
+        int? stage = HasPlanStage(job) ? job.ExecutionPlan!.Completed : null;
         await RunAsync(async cancellation =>
         {
             if (ApplyCheckpointPreview(job, preview, automatic: false))
                 await ResumeProjectAsync(job, Options, cancellation);
         });
+        await ContinueAfterPlanStageAsync(job, stage);
     }
 
     private bool ApplyCheckpointPreview(AssistantJob job, ProjectPreview preview, bool automatic)
@@ -648,6 +662,8 @@ public partial class AssistantWindow
         if (active is not null || selected is not { } job || !projectPreviews.Remove(job.Id))
             return;
         job.ProjectCheckpoint = null;
+        if (HasPlanStage(job))
+            job.Status = JobStatus.Waiting;
         job.Turns.Add(new("assistant", L("Набор правок отклонён.", "Change set discarded.")));
         runner.Record(job);
     }

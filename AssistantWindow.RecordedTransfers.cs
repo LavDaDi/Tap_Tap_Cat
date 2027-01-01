@@ -22,7 +22,7 @@ public partial class AssistantWindow
 
     private static RecordedTransferFile[] RecentRecordedFiles(AssistantJob job)
     {
-        var records = job.Transfers.Where(receipt => receipt.Move)
+        var records = RelevantTransfers(job).Where(receipt => receipt.Move)
             .Select(receipt => receipt.Effects.Where(effect => !effect.IsFolder && effect.Identity is not null).ToArray())
             .ToArray();
         var latest = records.LastOrDefault(effects =>
@@ -178,7 +178,7 @@ public partial class AssistantWindow
         }
 
         var emptyFolderCandidates = job.RestoreFileLayout && move
-            ? job.Transfers.Where(receipt => receipt.CreatedFolder is not null && receipt.CreatedFolderUtc.HasValue &&
+            ? RelevantTransfers(job).Where(receipt => receipt.CreatedFolder is not null && receipt.CreatedFolderUtc.HasValue &&
                 pending.Any(placement => string.Equals(receipt.CreatedFolder, Path.GetDirectoryName(placement.File.Current),
                     StringComparison.OrdinalIgnoreCase)))
                 .Select(receipt => (Path: receipt.CreatedFolder!, Created: receipt.CreatedFolderUtc!.Value)).Distinct().ToArray()

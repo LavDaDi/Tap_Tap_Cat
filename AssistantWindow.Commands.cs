@@ -1,6 +1,7 @@
 using System;
 using System.ComponentModel;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -85,9 +86,12 @@ public partial class AssistantWindow
             return invalid;
         }
 
-        if ((command.RequiresConfirmation(catAccess, request) ||
+        bool needsReview = HasPlanStage(job)
+            ? PlanUserMessages(job).All(message => command.RequiresConfirmation(catAccess, message))
+            : command.RequiresConfirmation(catAccess, request);
+        if ((needsReview ||
              job.ProjectCheckpoint is { } checkpoint &&
-             ProjectRequiresConfirmation(checkpoint)) &&
+             ProjectRequiresConfirmation(job, checkpoint)) &&
             !await ReviewProjectActionAsync(job, call, command.Review, cancellation))
             return null;
 

@@ -139,10 +139,16 @@ public partial class AssistantWindow : Window
                 : L("Команда не запущена. Отправь просьбу заново.", "The command did not run. Send the request again.")));
             store.Save(job);
         }
+        foreach (var job in history.Where(job => job.ExecutionPlan is { AwaitingFileReview: true } && job.Status == JobStatus.Waiting))
+        {
+            job.Status = JobStatus.Stopped;
+            store.Save(job);
+        }
         Jobs.ItemsSource = history;
         InitializeCompletionNotifications();
         Activated += (_, _) => ScheduleQueue();
         runner.Changed += OnJobChanged;
+        runner.Recording += RecordPlanProgress;
         runner.StageChanged += OnJobStageChanged;
         Closing += (_, args) =>
         {
@@ -306,6 +312,7 @@ public partial class AssistantWindow : Window
         active?.Cancel();
         setup?.Close();
         runner.Changed -= OnJobChanged;
+        runner.Recording -= RecordPlanProgress;
         runner.StageChanged -= OnJobStageChanged;
         Close();
     }
@@ -430,6 +437,7 @@ public partial class AssistantWindow : Window
                 $"{provider} receives messages, text from files and attachments it reads, and tool results.")
             : "";
         DataNotice.Visibility = DataNotice.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        RefreshExecutionPlan(busy);
     }
 
     private void RefreshTranscript()
@@ -488,10 +496,14 @@ public partial class AssistantWindow : Window
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 Margin = new Thickness(0, 0, 6, 6)
             };
-            button.Click += (_, _) =>
+            button.Click += async (_, _) =>
             {
                 if (selected == job && active is null)
+                {
+                    int? stage = HasPlanStage(job) ? job.ExecutionPlan!.Completed : null;
                     runner.CancelReminderChoice(job, reminder);
+                    await ContinueAfterPlanStageAsync(job, stage);
+                }
             };
             ReminderChoices.Children.Add(button);
         }
@@ -624,11 +636,25 @@ public partial class AssistantWindow : Window
     private async Task SubmitAsync()
     {
         string text = Prompt.Text.Trim();
-        if (IsStopRequest(text))
+        bool cancelPlan = IsPlanCancellation(text);
+        if (cancelPlan || IsStopRequest(text))
         {
-            StopByRequest(text);
+            StopByRequest(text, cancelPlan);
             return;
         }
+        if (text.Length > 0 && active is null && selected?.Status is not (JobStatus.Uncertain or JobStatus.Queued) &&
+            (selected is null ? newChatPlanningEnabled : selected.PlanningEnabled && !HasPlanStage(selected)) &&
+            !(selected is null && history.Any(job => job.Status == JobStatus.Queued)))
+        {
+            try
+            {
+                await SubmitPlanningRequestAsync(selected ?? new AssistantJob { Title = text[..Math.Min(text.Length, 90)] }, Options, text);
+            }
+            catch (Exception error) { VoiceState.Text = error.Message; }
+            return;
+        }
+        var planJob = selected is { } current && HasPlanStage(current) ? current : null;
+        int? previousStage = planJob?.ExecutionPlan?.Completed;
         bool newTransfer = IsFileTransferRequest(text) ||
             selected is { FileTransferStart: null, FileReturnStart: null } transferJob &&
             LastActiveTransfer(transferJob) is not null && ReadVersionRequest(text) is not null;
@@ -638,6 +664,7 @@ public partial class AssistantWindow : Window
             (active is null || jobToClarify == activeJob))
         {
             await SaveProjectClarificationAsync(jobToClarify, checkpoint, text);
+            await ContinueAfterPlanStageAsync(jobToClarify, previousStage);
             return;
         }
         if (text.Length == 0 || selected?.Status is JobStatus.Uncertain or JobStatus.Queued)
@@ -655,16 +682,19 @@ public partial class AssistantWindow : Window
         if (!cancelReminder && returnTransfer)
         {
             await SubmitFileReturnAsync(job, options, text);
+            await ContinueAfterPlanStageAsync(job, previousStage);
             return;
         }
         if (!cancelReminder && (newTransfer || job.FileTransferStart is not null))
         {
             await SubmitFileTransferAsync(job, options, text);
+            await ContinueAfterPlanStageAsync(job, previousStage);
             return;
         }
         if (!cancelReminder && EditablePath is { } path)
         {
             await SubmitFileRequestAsync(job, options, path, text);
+            await ContinueAfterPlanStageAsync(job, previousStage);
             return;
         }
         if (!cancelReminder && !AllowCalendarCloud(options))
@@ -682,6 +712,7 @@ public partial class AssistantWindow : Window
             if (!cancelReminder)
                 attachments.Clear();
             await RunChatJobAsync(job, options);
+            await ContinueAfterPlanStageAsync(job, previousStage);
         }
         catch (Exception error)
         {
@@ -696,6 +727,8 @@ public partial class AssistantWindow : Window
         job.EditablePath = newChatEditablePath;
         job.EditProject = newChatEditProject;
         job.FilePreferences = newChatFilePreferences;
+        job.PlanningEnabled = newChatPlanningEnabled;
+        job.PlanAutoApprove = newChatPlanAutoApprove;
         selected = job;
         history.Insert(0, job);
         changingSelection = true;
@@ -729,7 +762,11 @@ public partial class AssistantWindow : Window
         {
             var options = Options;
             if (AllowCalendarCloud(options))
-                await RunAsync(cancellation => runner.ApproveAsync(job, approval, options, cancellation));
+            {
+                int? stage = HasPlanStage(job) ? job.ExecutionPlan!.Completed : null;
+                await RunAsync(cancellation => runner.ApproveAsync(job, approval, options, cancellation, PlanStageContext(job)));
+                await ContinueAfterPlanStageAsync(job, stage);
+            }
         }
     }
     private void Decline(object sender, RoutedEventArgs e)
@@ -757,15 +794,18 @@ public partial class AssistantWindow : Window
             return;
         }
         var options = Options;
+        int? stage = HasPlanStage(job) ? job.ExecutionPlan!.Completed : null;
         if (job.FileTransferStart is not null)
         {
             await RunFileTransferAsync(job, options);
+            await ContinueAfterPlanStageAsync(job, stage);
             return;
         }
         if (job is { Status: JobStatus.Failed, ProjectCheckpoint: { } failed } &&
             LocalFileTransfer.Parse(failed.Request, job.EditProject ? job.EditablePath : null) is not null)
         {
             await SubmitFileTransferAsync(job, options, failed.Request);
+            await ContinueAfterPlanStageAsync(job, stage);
             return;
         }
         if (job.ProjectCheckpoint is not null)
@@ -774,21 +814,41 @@ public partial class AssistantWindow : Window
                 VoiceState.Text = L("Подключи модель, чтобы продолжить поручение.", "Connect a model to resume the task.");
             else
                 await RunAsync(cancellation => ResumeProjectAsync(job, options, cancellation));
+            await ContinueAfterPlanStageAsync(job, stage);
             return;
         }
         if (AllowCalendarCloud(options))
+        {
             await RunChatJobAsync(job, options);
+            await ContinueAfterPlanStageAsync(job, stage);
+        }
     }
     private static bool IsStopRequest(string text) => Regex.IsMatch(text,
         @"^(?:пожалуйста,?\s+|please\s+)?(?:стоп|(?:останови(?:ть)?|прекрати|отмени)(?:\s+(?:(?:это|текущее)\s+)?(?:поручение|выполнение|работу|действия|выполнение поручения))?|stop(?:\s+(?:the |this |current )?(?:task|work|actions))?|cancel\s+(?:the |this |current )?task)(?:,? пожалуйста)?[.!]?$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    private void StopByRequest(string text)
+    private static bool IsPlanCancellation(string text) => Regex.IsMatch(text,
+        @"^(?:(?:пожалуйста|котик|please)[, ]+)?(?:(?:отмен(?:а|ы)\s+(?:всего\s+)?плана|(?:отмени(?:ть)?|останови(?:ть)?|прекрати(?:ть)?)\s+(?:(?:этот|текущий|весь)\s+)?план|(?:stop|cancel)\s+(?:(?:the|this|current)\s+)?plan))(?:,?\s+пожалуйста)?[.!?]*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private void StopByRequest(string text, bool planOnly)
     {
+        if (planOnly && selected?.ExecutionPlan is not { IsClosed: false })
+        {
+            Prompt.Clear();
+            VoiceState.Text = L("В этом чате нет активного плана.", "This chat has no active plan.");
+            return;
+        }
         if (selected is { Status: JobStatus.Queued })
         {
             Prompt.Clear();
-            CancelQueued(this, new RoutedEventArgs());
+            if (planOnly)
+            {
+                FinishStopRequest(selected, text);
+                ScheduleQueue();
+            }
+            else
+                CancelQueued(this, new RoutedEventArgs());
             return;
         }
         if (active is not null && selected is { } running && running == activeJob)
@@ -799,10 +859,11 @@ public partial class AssistantWindow : Window
             Refresh();
             return;
         }
-        if (active is null && selected is { } job && job.Status != JobStatus.Uncertain &&
+        if (selected is { } job && (planOnly || active is null && job.Status != JobStatus.Uncertain &&
             (job.ProjectCheckpoint is not null || job.FileTransferStart is not null || job.FileReturnStart is not null ||
              job.Status == JobStatus.Approval ||
-             projectPreviews.ContainsKey(job.Id) || filePreviews.ContainsKey(job.Id)))
+             projectPreviews.ContainsKey(job.Id) || filePreviews.ContainsKey(job.Id) ||
+             job is { ExecutionPlan.IsClosed: false })))
         {
             Prompt.Clear();
             FinishStopRequest(job, text);
@@ -821,14 +882,23 @@ public partial class AssistantWindow : Window
         job.TransferSearch = null;
         job.PendingTransferSelection = null;
         job.RestoreFileLayout = false;
+        bool cancelledPlan = job.ExecutionPlan is { IsClosed: false };
+        if (cancelledPlan && job.ExecutionPlan is { } plan)
+        {
+            plan.Cancelled = true;
+            plan.Approved = false;
+            plan.ActiveTurn = null;
+            plan.AwaitingFileReview = false;
+        }
         projectPreviews.Remove(job.Id);
         filePreviews.Remove(job.Id);
         job.Turns.Add(new("user", text));
         if (job.Status != JobStatus.Uncertain)
             job.Status = JobStatus.Cancelled;
-        job.Turns.Add(new("assistant", job.Status == JobStatus.Uncertain
-            ? L("Поручение остановлено. Проверь результат прерванного действия.", "Task stopped. Check the result of the interrupted action.")
-            : L("Поручение остановлено.", "Task stopped.")));
+        string stopped = cancelledPlan ? L("План отменён.", "Plan cancelled.") : L("Поручение остановлено.", "Task stopped.");
+        if (job.Status == JobStatus.Uncertain)
+            stopped += " " + L("Проверь результат прерванного действия.", "Check the result of the interrupted action.");
+        job.Turns.Add(new("assistant", stopped));
         runner.Record(job);
     }
 

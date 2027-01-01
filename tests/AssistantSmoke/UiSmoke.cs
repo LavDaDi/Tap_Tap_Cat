@@ -200,6 +200,11 @@ internal static class UiSmoke
                     SaveImage(window, (int)window.ActualWidth, (int)window.ActualHeight, "assistant-smoke-window.png");
                     CheckCompletionNotifications(window, store, pet);
                     await CheckMinimizedProjectLookupAsync(window, root, store);
+                    string planId = await CheckExecutionPlanDraftAsync(window, root, store);
+                    window.Exit();
+                    window = new AssistantWindow(store, runner, models, google, new AssistantVoice(root), hotkeys, pet.DisplayName);
+                    window.Present();
+                    await CheckExecutionPlanResumeAsync(window, store, planId);
                     window.Exit();
                     cat.Close();
                     await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
@@ -1498,6 +1503,159 @@ internal static class UiSmoke
             Console.WriteLine("PASS WPF Gemini retries a transient outage, searches project files and notifies when minimized");
         }
         finally { window.JobCompleted -= completions.Add; }
+    }
+
+    private static async Task<string> CheckExecutionPlanDraftAsync(AssistantWindow window, string root, AssistantStore store)
+    {
+        const string goal = "Составь план по обновлению документации";
+        const string editedStage = "Измени README по плану";
+        string project = Path.Combine(root, "planning-project");
+        Directory.CreateDirectory(project);
+        string readme = Path.Combine(project, "README.md");
+        File.WriteAllText(readme, "# Before planning\n");
+        store.WriteSetting("model", new ModelOptions(ModelKind.Gemini, "test-model", "test-key"), secret: true);
+        window.Present();
+        Click(window, "NewButton");
+        var planPrompt = (TextBox)window.FindName("Prompt");
+        planPrompt.Text = "поставь таймер на 20 минут";
+        Click(window, "SendButton");
+        var oldChat = (AssistantJob)((ListBox)window.FindName("Jobs")).SelectedItem;
+        oldChat.Turns.Add(new("assistant", "old-testing-task"));
+        oldChat.Transfers.Add(new(0, true, [new("legacy-test", Path.Combine(root, "old-testing-task.txt"),
+            Path.Combine(project, "old-testing-task.txt"), false) { State = TransferEffectState.Applied }]));
+        window.SetEditableFile(project, project: true);
+        SelectPlanningMenuItem(window, "PlanModeItem");
+        var autoApply = (CheckBox)window.FindName("AutoApplyFileEdits");
+        autoApply.IsChecked = false;
+        autoApply.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+        planPrompt.Text = goal;
+        Click(window, "SendButton");
+        AssistantJob Job() => store.LoadJobs().Single(job => job.Id == oldChat.Id);
+        await WaitForProjectAsync(() => Job().ExecutionPlan is { DraftPending: false });
+        if (Job().ExecutionPlan is not { Approved: false, Completed: 0, ActiveTurn: null, WaitBetweenStages: false } ||
+            File.ReadAllText(readme) != "# Before planning\n" ||
+            window.FindName("ExecutionPlanDetails") is not Expander { IsExpanded: true } ||
+            window.FindName("PlanningModeButton") is not Button { IsVisible: true } ||
+            window.FindName("PlanOneStageToggle") is not null)
+            throw new InvalidOperationException("The plan must open for review without making changes.");
+        bool switchTheme = !store.ReadSetting("darkTheme", false);
+        if (switchTheme)
+            ClickThemeMenu(window);
+        window.UpdateLayout();
+        SaveImage(window, (int)window.ActualWidth, (int)window.ActualHeight, "execution-plan-smoke.png");
+        var planMenu = ((Button)window.FindName("PlanningModeButton")).ContextMenu;
+        Click(window, "PlanningModeButton");
+        planMenu.UpdateLayout();
+        SaveImage(planMenu, (int)planMenu.ActualWidth, (int)planMenu.ActualHeight, "planning-menu-smoke.png");
+        planMenu.IsOpen = false;
+        if (switchTheme)
+            ClickThemeMenu(window);
+
+        _ = window.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+        {
+            var editor = Application.Current.Windows.OfType<Window>().Single(item => item.Owner == window && item.IsActive);
+            var content = (DockPanel)editor.Content;
+            content.Children.OfType<TextBox>().Single().Text = editedStage + "\nПроверь README по плану";
+            var footer = content.Children.OfType<StackPanel>().Single();
+            var button = footer.Children.OfType<StackPanel>().Single().Children.OfType<Button>().Single(item => !item.IsCancel);
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }));
+        Click(window, "EditPlanButton");
+        if (Job().ExecutionPlan?.Stages[0] != editedStage)
+            throw new InvalidOperationException("Saving the plan editor must persist the revised instructions.");
+        Click(window, "ExecutePlanButton");
+        await WaitForProjectAsync(() => window.FindName("ProjectPreviewPanel") is FrameworkElement { IsVisible: true });
+        if (Job().ExecutionPlan is not { Approved: true, Completed: 0, ActiveTurn: not null } ||
+            File.ReadAllText(readme) != "# Before planning\n")
+            throw new InvalidOperationException("Approving a plan must preserve the review gate for project changes.");
+        Click(window, "ApplyProjectButton");
+        await WaitForProjectAsync(() => Job().Status == JobStatus.Failed);
+        var paused = Job();
+        if (paused.ExecutionPlan is not { Completed: 1, ActiveTurn: not null } ||
+            paused.Turns.Count(turn => turn.PlanStageRequest) != 2 || File.ReadAllText(readme) != "# Updated by plan\n")
+            throw new InvalidOperationException("The plan must advance automatically after review and stop at a real blocker.");
+        return paused.Id;
+    }
+
+    private static async Task CheckExecutionPlanResumeAsync(AssistantWindow window, AssistantStore store, string planId)
+    {
+        var jobs = (ListBox)window.FindName("Jobs");
+        jobs.SelectedItem = jobs.Items.OfType<AssistantJob>().Single(job => job.Id == planId);
+        Click(window, "ExecutePlanButton");
+        await WaitForProjectAsync(() => store.LoadJobs().Single(job => job.Id == planId).ExecutionPlan?.IsFinished == true);
+        var completed = store.LoadJobs().Single(job => job.Id == planId);
+        if (completed.Status != JobStatus.Done || completed.Turns.Count(turn => turn.PlanStageRequest) != 2 ||
+            completed.Turns.Count(turn => turn.FileEdit is not null) != 1)
+            throw new InvalidOperationException("Continuing after reopening must verify the saved work without repeating it.");
+
+        Click(window, "NewButton");
+        SelectPlanningMenuItem(window, "PlanModeItem");
+        SelectPlanningMenuItem(window, "PlanAutoApproveItem");
+        const string autoGoal = "Поставь три напоминания, по одному этапу за запуск";
+        var prompt = (TextBox)window.FindName("Prompt");
+        prompt.Text = autoGoal;
+        Click(window, "SendButton");
+        AssistantJob Automatic() => store.LoadJobs().Single(job => job.Title == autoGoal);
+        await WaitForProjectAsync(() => Automatic().ExecutionPlan is { Completed: 1, ActiveTurn: null });
+        if (Automatic().ExecutionPlan is not { Approved: true, WaitBetweenStages: true } ||
+            store.ActiveReminders(Automatic().Id).Count != 1)
+            throw new InvalidOperationException("A user-requested pause must stop the approved plan after exactly one stage.");
+        prompt.Text = "Остальные этапы выполни сразу";
+        Click(window, "SendButton");
+        await WaitForProjectAsync(() => Automatic().ExecutionPlan?.IsFinished == true);
+        var automatic = Automatic();
+        if (automatic.ExecutionPlan is not { Approved: true, Completed: 3, WaitBetweenStages: false } ||
+            automatic.Status != JobStatus.Done || store.ActiveReminders(automatic.Id).Count != 3 ||
+            automatic.Turns.Count(turn => turn.PlanStageRequest) != 3)
+            throw new InvalidOperationException("Changing the pacing in chat must run the remaining stages without repeating finished work.");
+
+        Click(window, "NewButton");
+        const string simpleGoal = "Поставь один таймер на 20 минут";
+        prompt.Text = simpleGoal;
+        Click(window, "SendButton");
+        await WaitForProjectAsync(() => store.LoadJobs().Single(job => job.Title == simpleGoal).ExecutionPlan is { IsFinished: true, Completed: 1 });
+        Click(window, "NewButton");
+        const string cancelGoal = "Поставь напоминания для проверки отмены";
+        prompt.Text = cancelGoal;
+        Click(window, "SendButton");
+        AssistantJob CancelledPlan() => store.LoadJobs().Single(job => job.Title == cancelGoal);
+        await WaitForProjectAsync(() => CancelledPlan().ExecutionPlan is { Completed: 1, ActiveTurn: null });
+        foreach (string stop in new[] { "отмена плана", "отменить план" })
+        {
+            prompt.Text = stop;
+            Click(window, "SendButton");
+        }
+        var cancelled = CancelledPlan();
+        if (cancelled.Status != JobStatus.Cancelled ||
+            cancelled.ExecutionPlan is not { Cancelled: true, Approved: false, Completed: 1, IsFinished: false } ||
+            cancelled.Turns.Count(turn => turn.PlanStageRequest) != 1 ||
+            cancelled.Turns.Count(turn => turn.Role == "assistant" && turn.Text is "План отменён." or "Plan cancelled.") != 1 ||
+            store.ActiveReminders(cancelled.Id).Count != 1)
+            throw new InvalidOperationException("Cancelling a plan must stop the remaining stages and produce one chat message.");
+        Console.WriteLine("PASS WPF compact plan menu, editable plan, automatic stage progression, restart and requested pacing");
+    }
+
+    private static void SelectPlanningMenuItem(AssistantWindow window, string name)
+    {
+        Click(window, "PlanningModeButton");
+        var item = (MenuItem)window.FindName(name);
+        if (!item.IsEnabled)
+            throw new InvalidOperationException($"The plan menu item {name} is disabled.");
+        item.IsChecked = !item.IsChecked;
+        item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        var menu = ((Button)window.FindName("PlanningModeButton")).ContextMenu;
+        menu.UpdateLayout();
+        var chatMode = (MenuItem)window.FindName("ChatModeItem");
+        var planMode = (MenuItem)window.FindName("PlanModeItem");
+        var autoApprove = (MenuItem)window.FindName("PlanAutoApproveItem");
+        var chatDot = (FrameworkElement)chatMode.Template.FindName("SelectedDot", chatMode);
+        var planDot = (FrameworkElement)planMode.Template.FindName("SelectedDot", planMode);
+        var thumb = (FrameworkElement)autoApprove.Template.FindName("SwitchThumb", autoApprove);
+        if (chatMode.IsChecked == planMode.IsChecked ||
+            chatDot.IsVisible != chatMode.IsChecked || planDot.IsVisible != planMode.IsChecked ||
+            thumb.HorizontalAlignment != (autoApprove.IsChecked ? HorizontalAlignment.Right : HorizontalAlignment.Left))
+            throw new InvalidOperationException("The plan menu must mark only the selected mode and show the independent auto-approval state.");
+        menu.IsOpen = false;
     }
 
     private static async Task WaitForProjectAsync(Func<bool> done)

@@ -114,7 +114,7 @@ public partial class AssistantWindow
             return;
         }
 
-        var receipt = sourceJob.Transfers.LastOrDefault(transfer =>
+        var receipt = RelevantTransfers(sourceJob).LastOrDefault(transfer =>
             transfer.Effects.Any(effect => effect.State != TransferEffectState.Planned));
         if (receipt is null)
         {
@@ -242,7 +242,7 @@ public partial class AssistantWindow
         }, cancellation);
         string review = L("Вернуть файлы на исходные места", "Return files to their original locations") + "\n\n" +
             string.Join("\n\n", effects.Select(effect => $"{effect.Destination}\n→ {effect.Source}"));
-        if (RequiresTransferReview([request]) &&
+        if (RequiresTransferReview(HasPlanStage(job) ? [request, PlanUserRequest(job)] : [request]) &&
             !await ReviewProjectActionAsync(job, new(Guid.NewGuid().ToString("N"), ReturnTransferToolName, "{}"),
                 review, cancellation))
             return;

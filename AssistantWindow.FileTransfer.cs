@@ -224,7 +224,7 @@ public partial class AssistantWindow
                 $"The request specifies “{namedDestination}”. Use that destination."));
         job.LastTransfer = details;
         string review = batch.Review;
-        if (RequiresTransferReview(requests) &&
+        if (RequiresTransferReview(HasPlanStage(job) ? requests.Append(PlanUserRequest(job)) : requests) &&
             !await ReviewProjectActionAsync(job, call with { Name = TransferToolName }, review, cancellation))
         {
             job.FileTransferStart = null;

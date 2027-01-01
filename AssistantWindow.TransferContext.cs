@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -42,8 +43,11 @@ public partial class AssistantWindow
         var extension => extension
     };
 
+    private static IEnumerable<TransferReceipt> RelevantTransfers(AssistantJob job) =>
+        HasPlanStage(job) ? job.Transfers.Where(receipt => receipt.RequestIndex >= job.ExecutionPlan!.GoalTurn) : job.Transfers;
+
     private static TransferReceipt? LastActiveTransfer(AssistantJob job) =>
-        job.Transfers.LastOrDefault(receipt => receipt.Effects.Any(effect => effect.State == TransferEffectState.Applied));
+        RelevantTransfers(job).LastOrDefault(receipt => receipt.Effects.Any(effect => effect.State == TransferEffectState.Applied));
 
     private static TransferEffect? RelatedTransferSubject(AssistantJob job)
     {
@@ -59,7 +63,7 @@ public partial class AssistantWindow
 
     private static string TransferHistoryContext(AssistantJob job)
     {
-        var receipts = job.Transfers.Where(receipt => receipt.Effects.Any(effect =>
+        var receipts = RelevantTransfers(job).Where(receipt => receipt.Effects.Any(effect =>
             effect.State is TransferEffectState.Applied or TransferEffectState.Returned)).TakeLast(3).ToArray();
         if (receipts.Length == 0)
             return "";
@@ -154,10 +158,10 @@ public partial class AssistantWindow
 
     private static void ShowTransferHistory(AssistantJob job)
     {
-        var entries = job.Transfers.SelectMany(receipt => receipt.Effects
+        var entries = RelevantTransfers(job).SelectMany(receipt => receipt.Effects
             .Where(effect => effect.State is TransferEffectState.Applied or TransferEffectState.Returned)
             .Select(effect => (receipt.Move, Effect: effect))).TakeLast(30).ToArray();
-        ReturnMessage(job, JobStatus.Done, entries.Length == 0
+        ReturnMessage(job, HasPlanStage(job) ? JobStatus.Waiting : JobStatus.Done, entries.Length == 0
             ? L("В журнале этого чата пока нет подтверждённых переносов или копирований.",
                 "This chat has no verified moves or copies in its journal yet.")
             : string.Join("\n\n", entries.Select(entry =>

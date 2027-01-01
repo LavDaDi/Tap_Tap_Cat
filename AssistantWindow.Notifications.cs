@@ -42,7 +42,7 @@ public partial class AssistantWindow
     {
         if (exiting)
             return;
-        if (!IsCompletion(job.Status))
+        if (!IsCompletion(job.Status) || job.Status == JobStatus.Done && HasPlanStage(job))
         {
             completedJobs.Remove(job.Id);
             return;
