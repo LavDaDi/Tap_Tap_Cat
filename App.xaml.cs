@@ -86,6 +86,22 @@ public partial class App : Application
         }
     }
 
+    private CatStudio? studio;
+    private void OpenWorkplaces()
+    {
+        try
+        {
+            if (studio == null)
+            {
+                studio = new CatStudio(ShowReminder);
+                studio.Closed += (_, _) => studio = null;
+            }
+            studio.Show();
+            studio.Activate();
+        }
+        catch (Exception error) { ShowReminder(error.Message); }
+    }
+
     private Forms.ContextMenuStrip CreateTrayMenu()
     {
         trayFont = new Font("Segoe UI", 10);
@@ -201,6 +217,7 @@ public partial class App : Application
         var miniChat = new Forms.ToolStripMenuItem(AssistantWindow.L("Мини-чат", "Mini chat"),
             null, (_, _) => OpenAssistant(compact: true)) { Font = trayHeadingFont };
         trayMenu.Items.AddRange([heading, counter, new Forms.ToolStripSeparator(), fullChat, miniChat,
+            new Forms.ToolStripMenuItem("Рабочие места", null, (_, _) => OpenWorkplaces()),
             new Forms.ToolStripMenuItem("Настройки", null, (_, _) => OpenSettings()), show,
             new Forms.ToolStripSeparator(), pauseAssistant, quietMode, focusMenu, new Forms.ToolStripSeparator(),
             new Forms.ToolStripMenuItem("Выйти", null, (_, _) => Shutdown())]);

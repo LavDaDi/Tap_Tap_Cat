@@ -31,6 +31,8 @@ internal static class UiSmoke
             {
                 try
                 {
+                    CheckWorkplaceEditing(root);
+                    if (Environment.GetCommandLineArgs().Contains("--studio-desktop")) await CheckDesktopRestore(root);
                     using var store = new AssistantStore(root);
                     store.WriteSetting("darkTheme", false);
                     var chatApi = new FakeApi(ModelKind.Gemini);
@@ -1890,6 +1892,125 @@ internal static class UiSmoke
         if (store.Load().CustomAvatarId is not null || Directory.GetFiles(folder, "*.png").Length != 0)
             throw new InvalidOperationException("Removing a custom avatar must clear the saved image.");
         Console.WriteLine("PASS WPF custom PNG preview, preserved alpha, replacement, deletion and reload");
+    }
+
+    private static void CheckWorkplaceEditing(string root)
+    {
+        Directory.CreateDirectory(root);
+        string file = Path.Combine(root, "workplaces.json");
+        var original = new StudioTarget("editor", "Project", null, 60, 80, 800, 560, false) { DisplayName = "Редактор кода" };
+        var browser = new StudioTarget("browser", "Documentation", null, 700, 80, 800, 560, false) { DisplayName = "Браузер" };
+        var desk = new SavedDesk("Работа над проектом", "Проверить изменения перед выпуском.", ["https://example.com/guide"], [original]);
+        File.WriteAllText(file, System.Text.Json.JsonSerializer.Serialize(new[] { desk }));
+        var window = new CatStudio(_ => { }, file, () => [browser]);
+        window.Show();
+        window.UpdateLayout();
+        SaveImage(window, (int)window.ActualWidth, (int)window.ActualHeight, "workplaces-overview-smoke.png");
+
+        Click(window, "EditButton");
+        var choices = (Panel)window.FindName("Choices");
+        var items = choices.Children.OfType<CheckBox>().ToDictionary(c => ((CatStudio.ProgramChoice)c.Tag).Key);
+        if (items["editor"].IsChecked != true || items["browser"].IsChecked != false)
+            throw new InvalidOperationException("Editing must retain the saved app even while it is closed.");
+        ((TextBox)window.FindName("DeskName")).Text = "Подготовка релиза";
+        ((TextBox)window.FindName("Note")).Text = "Проверить сборку";
+        ((TextBox)window.FindName("Links")).Text = "https://example.com/release";
+        items["browser"].IsChecked = true;
+        window.UpdateLayout();
+        SaveImage(window, (int)window.ActualWidth, (int)window.ActualHeight, "workplaces-editor-smoke.png");
+        Click(window, "SaveButton");
+        window.Close();
+
+        var reopened = new CatStudio(_ => { }, file, () => [browser]);
+        reopened.Show();
+        var list = (ListBox)reopened.FindName("Desks");
+        if (list.SelectedItem is not SavedDesk saved || saved.Name != "Подготовка релиза" || saved.Note != "Проверить сборку" ||
+            !saved.Links.SequenceEqual(new[] { "https://example.com/release" }) ||
+            !saved.Windows.SequenceEqual(new[] { original, browser }))
+            throw new InvalidOperationException("Workspace changes did not survive reopening.");
+        Click(reopened, "EditButton");
+        ((TextBox)reopened.FindName("DeskName")).Text = "Discard";
+        Click(reopened, "CancelEditButton");
+        Click(reopened, "EditButton");
+        var reopenedChoices = (Panel)reopened.FindName("Choices");
+        reopenedChoices.Children.OfType<CheckBox>().Single(c => ((CatStudio.ProgramChoice)c.Tag).Key == "editor").IsChecked = false;
+        Click(reopened, "SaveButton");
+        if (list.SelectedItem is not SavedDesk reduced || reduced.Name != saved.Name || !reduced.Windows.SequenceEqual(new[] { browser }))
+            throw new InvalidOperationException("Workspace editing did not remove the unchecked program or preserve the name.");
+        Click(reopened, "DeleteButton");
+        Click(reopened, "CancelDeleteButton");
+        if (list.Items.Count != 1) throw new InvalidOperationException("Cancelling delete removed the workspace.");
+        Click(reopened, "DeleteButton");
+        Click(reopened, "ConfirmDeleteButton");
+        if (list.Items.Count != 0 || File.ReadAllText(file) != "[]")
+            throw new InvalidOperationException("Deleting a workspace did not update the list and storage.");
+        Click(reopened, "NewButton");
+        ((TextBox)reopened.FindName("DeskName")).Text = "Новый проект";
+        ((Panel)reopened.FindName("Choices")).Children.OfType<CheckBox>().Single().IsChecked = true;
+        Click(reopened, "SaveButton");
+        if (list.SelectedItem is not SavedDesk created || created.Name != "Новый проект" || !created.Windows.SequenceEqual(new[] { browser }))
+            throw new InvalidOperationException("Creating a workspace did not save the selected program.");
+        reopened.Close();
+        Console.WriteLine("PASS workplace UI create, edit, preserve closed app, persist and confirm delete");
+    }
+
+    private static async Task CheckDesktopRestore(string root)
+    {
+        var folders = new[] { Path.Combine(root, "desk-alpha"), Path.Combine(root, "desk-beta") };
+        var previousFolder = Directory.CreateDirectory(Path.Combine(root, "desk-before-navigation")).FullName;
+        var saved = folders.Select((folder, i) =>
+        {
+            Directory.CreateDirectory(folder);
+            return new StudioTarget("explorer", Path.GetFileName(folder), folder, 80 + i * 70, 80, 640, 440, false);
+        }).ToArray();
+        var desk = new SavedDesk("test", "resume", [], saved);
+        try
+        {
+            var result = await StudioDesktop.Restore(desk);
+            if (result != "Окна восстановлены: 2.") throw new InvalidOperationException(result);
+            var first = StudioDesktop.Windows().Where(w => folders.Contains(w.Folder)).ToArray();
+            if (first.Length != 2)
+                throw new InvalidOperationException("Two Explorer windows were expected.");
+            var studio = new CatStudio(_ => { });
+            Click(studio, "NewButton");
+            var choices = (Panel)studio.FindName("Choices");
+            var explorer = choices.Children.OfType<CheckBox>().Single(choice =>
+                string.Equals(((CatStudio.ProgramChoice)choice.Tag).Key, first[0].AppKey, StringComparison.OrdinalIgnoreCase));
+            var label = (StackPanel)explorer.Content;
+            if (((TextBlock)label.Children[0]).Text != "Проводник" ||
+                !int.TryParse(((TextBlock)label.Children[1]).Text.Split(':')[1], out int windowCount) || windowCount < 2)
+                throw new InvalidOperationException("Explorer must have one program checkbox with a count of its windows.");
+            studio.Close();
+            await StudioDesktop.Restore(desk);
+            var again = StudioDesktop.Windows().Where(w => folders.Contains(w.Folder)).Select(w => w.Handle);
+            if (!again.Order().SequenceEqual(first.Select(w => w.Handle).Order()))
+                throw new InvalidOperationException("Restore duplicated an Explorer window.");
+            var captured = desk with
+            {
+                Windows = [first[0] with { Folder = previousFolder, Title = "Previous folder" }, first[1]]
+            };
+            var loaded = System.Text.Json.JsonSerializer.Deserialize<SavedDesk>(
+                System.Text.Json.JsonSerializer.Serialize(captured))!;
+            if (await StudioDesktop.Restore(loaded) != "Окна восстановлены: 2.")
+                throw new InvalidOperationException("Restore did not reuse the saved windows after navigation.");
+            var afterNavigation = StudioDesktop.Windows();
+            if (afterNavigation.Any(w => w.Folder == previousFolder) ||
+                !afterNavigation.Where(w => folders.Contains(w.Folder)).Select(w => w.Handle).Order()
+                    .SequenceEqual(first.Select(w => w.Handle).Order()))
+                throw new InvalidOperationException("Restore opened a duplicate after an Explorer window changed folders.");
+            var absent = saved[0] with { Folder = Path.Combine(root, "absent") };
+            if (!(await StudioDesktop.Restore(desk with { Windows = [absent] })).Contains(absent.Title))
+                throw new InvalidOperationException("Missing folder was not reported.");
+            Console.WriteLine("PASS Explorer workspace restore, open window reuse after navigation and missing folder");
+        }
+        finally
+        {
+            dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")!)!;
+            foreach (dynamic item in shell.Windows())
+                if (Uri.TryCreate((string)item.LocationURL, UriKind.Absolute, out Uri? uri) && uri.IsFile &&
+                    (folders.Contains(uri.LocalPath) || uri.LocalPath == previousFolder))
+                    item.Quit();
+        }
     }
 
     private static void SaveImage(Visual visual, int width, int height, string name)
