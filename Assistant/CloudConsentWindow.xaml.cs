@@ -9,6 +9,7 @@ public partial class CloudConsentWindow : Window
     {
         Owner = owner;
         InitializeComponent();
+        SourceInitialized += (_, _) => DesktopTheme.ApplyCaption(this);
         Title = Heading.Text = L("Передача данных", "Data sharing");
         Explanation.Text = L($"Текст этих источников может быть передан {provider}.", $"Text from these sources may be sent to {provider}.");
         Sources.Text = sources.Trim();

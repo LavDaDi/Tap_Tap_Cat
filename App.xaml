@@ -3,6 +3,6 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              ShutdownMode="OnExplicitShutdown">
     <Application.Resources>
-        <ResourceDictionary Source="PetTheme.xaml" />
+        <ResourceDictionary Source="Desktop/PetTheme.xaml" />
     </Application.Resources>
 </Application>

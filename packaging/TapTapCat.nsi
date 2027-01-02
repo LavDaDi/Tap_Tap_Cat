@@ -1,6 +1,20 @@
 ﻿Unicode true
 Name "Tap Tap Cat"
-OutFile "..\dist\assistant\TapTapCat-Setup-x64.exe"
+!ifndef APP_SOURCE
+    !define APP_SOURCE "..\dist\assistant\win-x64"
+!endif
+!ifndef SETUP_OUTPUT
+    !define SETUP_OUTPUT "..\dist\assistant\TapTapCat-Setup-x64.exe"
+!endif
+OutFile "${SETUP_OUTPUT}"
+!ifdef APP_VERSION
+    VIProductVersion "${APP_VERSION}.0"
+    VIAddVersionKey "ProductName" "Tap Tap Cat"
+    VIAddVersionKey "FileDescription" "Tap Tap Cat installer"
+    VIAddVersionKey "FileVersion" "${APP_VERSION}"
+    VIAddVersionKey "ProductVersion" "${APP_VERSION}"
+    VIAddVersionKey "LegalCopyright" "Tap Tap Cat contributors"
+!endif
 InstallDir "$LOCALAPPDATA\Programs\TapTapCat"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
@@ -38,10 +52,13 @@ FunctionEnd
 
 Section
     SetOutPath "$INSTDIR\app"
-    File /r "..\dist\assistant\win-x64\*"
+    File /r "${APP_SOURCE}\*"
     WriteUninstaller "$INSTDIR\Uninstall.exe"
     CreateShortcut "$SMPROGRAMS\Tap Tap Cat.lnk" "$INSTDIR\app\TapTapCat.exe"
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\TapTapCat" "DisplayName" "Tap Tap Cat"
+    !ifdef APP_VERSION
+        WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\TapTapCat" "DisplayVersion" "${APP_VERSION}"
+    !endif
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\TapTapCat" "DisplayIcon" "$INSTDIR\app\TapTapCat.exe"
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\TapTapCat" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 SectionEnd

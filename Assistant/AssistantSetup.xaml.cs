@@ -42,6 +42,7 @@ public partial class AssistantSetup : Window
         this.voice = voice;
         this.hotkeys = hotkeys;
         InitializeComponent();
+        SourceInitialized += (_, _) => DesktopTheme.ApplyCaption(this);
         Title = L("Подключения Tap Tap Cat", "Tap Tap Cat connections");
         SetupHeading.Text = Title;
         ModelTab.Header = L("Модель", "Model");

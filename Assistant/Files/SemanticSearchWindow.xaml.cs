@@ -25,6 +25,7 @@ public partial class SemanticSearchWindow : Window
     internal SemanticSearchWindow(string? initialFolder = null)
     {
         InitializeComponent();
+        SourceInitialized += (_, _) => DesktopTheme.ApplyCaption(this);
         search = new(http);
         Title = Heading.Text = L("Поиск по смыслу", "Semantic search");
         QueryLabel.Text = L("Что нужно найти?", "What are you looking for?");

@@ -106,8 +106,9 @@ public partial class App : Application
     {
         trayFont = new Font("Segoe UI", 10);
         trayHeadingFont = new Font(trayFont, System.Drawing.FontStyle.Bold);
-        var trayMenu = new Forms.ContextMenuStrip { Renderer = new PetTrayRenderer(), Font = trayFont };
-        var heading = new Forms.ToolStripMenuItem { Enabled = false, Font = trayHeadingFont };
+        var trayMenu = new Forms.ContextMenuStrip { Font = trayFont };
+        (bool Dark, bool HighContrast)? renderedTheme = null;
+        var heading = new Forms.ToolStripMenuItem { Name = "TrayHeading", Enabled = false, Font = trayHeadingFont };
         var show = new Forms.ToolStripMenuItem("Скрыть питомца", null, (_, _) =>
         {
             if (cat!.IsVisible)
@@ -121,7 +122,7 @@ public partial class App : Application
                 cat.Show();
                 desktop.PlaceCat();
             }
-        });
+        }) { Name = "PetVisibility" };
         var quietMode = new Forms.ToolStripMenuItem("Тихий режим") { CheckOnClick = true };
         quietMode.CheckedChanged += (_, _) =>
         {
@@ -130,7 +131,7 @@ public partial class App : Application
                 meow!.Stop();
         };
 
-        var focusMenu = new Forms.ToolStripMenuItem("Фокус");
+        var focusMenu = new Forms.ToolStripMenuItem("Фокус") { Name = "Focus" };
         var focusStatus = new Forms.ToolStripMenuItem { Enabled = false };
         focusMenu.DropDownItems.Add(focusStatus);
         focusMenu.DropDownItems.Add(new Forms.ToolStripSeparator());
@@ -197,6 +198,7 @@ public partial class App : Application
         };
         trayMenu.Opening += (_, _) =>
         {
+            RefreshTrayRenderer();
             heading.Text = settings.DisplayName;
             show.Text = cat!.IsVisible ? "Скрыть питомца" : "Показать питомца";
             counter.Text = $"Ударов за запуск: {desktop!.TapCount:N0}";
@@ -213,15 +215,28 @@ public partial class App : Application
                 RefreshFocusMenu();
         };
         var fullChat = new Forms.ToolStripMenuItem(AssistantWindow.L("Открыть помощника", "Open assistant"),
-            null, (_, _) => OpenAssistant(compact: false));
+            null, (_, _) => OpenAssistant(compact: false)) { Name = "Assistant" };
         var miniChat = new Forms.ToolStripMenuItem(AssistantWindow.L("Мини-чат", "Mini chat"),
-            null, (_, _) => OpenAssistant(compact: true)) { Font = trayHeadingFont };
+            null, (_, _) => OpenAssistant(compact: true)) { Name = "MiniChat" };
         trayMenu.Items.AddRange([heading, counter, new Forms.ToolStripSeparator(), fullChat, miniChat,
-            new Forms.ToolStripMenuItem("Рабочие места", null, (_, _) => OpenWorkplaces()),
-            new Forms.ToolStripMenuItem("Настройки", null, (_, _) => OpenSettings()), show,
-            new Forms.ToolStripSeparator(), pauseAssistant, quietMode, focusMenu, new Forms.ToolStripSeparator(),
-            new Forms.ToolStripMenuItem("Выйти", null, (_, _) => Shutdown())]);
+            new Forms.ToolStripMenuItem("Рабочие места", null, (_, _) => OpenWorkplaces()) { Name = "Workplaces" },
+            new Forms.ToolStripMenuItem("Настройки", null, (_, _) => OpenSettings()) { Name = "Settings" },
+            new Forms.ToolStripSeparator(), show, quietMode, focusMenu, pauseAssistant, new Forms.ToolStripSeparator(),
+            new Forms.ToolStripMenuItem("Выйти", null, (_, _) => Shutdown()) { Name = "Exit" }]);
+        foreach (var item in trayMenu.Items)
+            if (item is Forms.ToolStripMenuItem entry)
+                entry.Padding = new Forms.Padding(3, 3, 10, 3);
+        RefreshTrayRenderer();
         return trayMenu;
+
+        void RefreshTrayRenderer()
+        {
+            var theme = (Dark: DesktopTheme.IsDark, HighContrast: SystemParameters.HighContrast);
+            if (theme == renderedTheme) return;
+            renderedTheme = theme;
+            Forms.ToolStripRenderer renderer = theme.HighContrast ? new Forms.ToolStripSystemRenderer() : new PetTrayRenderer();
+            trayMenu.Renderer = focusMenu.DropDown.Renderer = durations.DropDown.Renderer = renderer;
+        }
     }
 
     private void OpenAssistant(bool compact)

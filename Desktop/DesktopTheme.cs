@@ -1,3 +1,4 @@
+using System;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
@@ -7,6 +8,8 @@ namespace TapTapCat;
 
 internal static class DesktopTheme
 {
+    internal static bool IsDark { get; private set; } = true;
+
     private static readonly (string Key, uint Light, uint Dark)[] Colors =
     [
         ("Paper", 0xF7F9FA, 0x131820), ("Surface", 0xFFFFFF, 0x1C2530),
@@ -24,6 +27,7 @@ internal static class DesktopTheme
 
     internal static void Apply(bool dark)
     {
+        IsDark = dark;
         if (Application.Current is not { } app)
             return;
         foreach (var (key, light, night) in Colors)
@@ -34,6 +38,16 @@ internal static class DesktopTheme
             app.Resources[key] = brush;
         }
     }
+
+    internal static System.Drawing.Color DrawingColor(string key)
+    {
+        foreach (var color in Colors)
+            if (color.Key == key)
+                return System.Drawing.Color.FromArgb(unchecked((int)(0xFF000000 | (IsDark ? color.Dark : color.Light))));
+        throw new ArgumentOutOfRangeException(nameof(key), key, "Unknown desktop theme color.");
+    }
+
+    internal static void ApplyCaption(Window window) => ApplyCaption(window, IsDark);
 
     internal static void ApplyCaption(Window window, bool dark)
     {

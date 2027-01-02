@@ -26,6 +26,7 @@ public partial class SettingsWindow : Window
     {
         this.applySettings = applySettings;
         InitializeComponent();
+        SourceInitialized += (_, _) => DesktopTheme.ApplyCaption(this);
         AccessoryEditor.PlacementChanged += EditAccessoryPlacement;
 
         CharacterChoice.SelectedValuePath = nameof(Choice<PetCharacter>.Value);

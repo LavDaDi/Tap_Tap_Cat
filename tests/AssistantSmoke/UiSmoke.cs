@@ -25,7 +25,7 @@ internal static class UiSmoke
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             app.Resources.MergedDictionaries.Add(new ResourceDictionary
             {
-                Source = new Uri("pack://application:,,,/TapTapCat;component/PetTheme.xaml")
+                Source = new Uri("pack://application:,,,/TapTapCat;component/Desktop/PetTheme.xaml")
             });
             app.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, async () =>
             {

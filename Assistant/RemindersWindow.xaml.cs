@@ -17,6 +17,7 @@ public partial class RemindersWindow : Window
     {
         this.store = store;
         InitializeComponent();
+        SourceInitialized += (_, _) => DesktopTheme.ApplyCaption(this);
         Title = L("Напоминания и таймеры", "Reminders and timers");
         Heading.Text = Title;
         PetName.Text = appearance.DisplayName;
